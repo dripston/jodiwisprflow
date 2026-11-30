@@ -63,10 +63,10 @@ DISMISSAL = re.compile(
 
 # (pattern, subject: "mother" | "baby" | None = decide from the sentence, code or "mother_code|baby_code")
 PHRASES: list[tuple[str, str | None, str]] = [
-    (r"soaked (with)?in (an|one) hour|pad (full|soaked) in (an|one) hour|ghante (mein|alli).{0,25}(geela|bhar|odde)|एक घंटे में.{0,20}(भीग|भर)", "mother", "pad_soaked_within_hour"),
+    (r"soaked (with)?in (an|one) hour|pad (full|soaked) in (an|one) hour|ghante (mein|alli).{0,25}(geela|bhar|odde)|एक घंटे में.{0,20}(भीग|भर)|ಗಂಟೆ(ಯಲ್ಲಿ|ಲ್ಲಿ| ಒಳಗೆ).{0,25}(ತುಂಬಿ|ಫುಲ್|ನೆನೆ)|ಪ್ಯಾಡ್.{0,20}ಗಂಟೆ.{0,15}(ತುಂಬಿ|ಫುಲ್)|gante(alli|yalli| olage).{0,25}(full|tumbi)", "mother", "pad_soaked_within_hour"),
     (r"\bclots?\b|gadde|थक्के", "mother", "clots_large"),
-    (r"heavy bleeding|bleeding (a lot|heavily)|lot of blood|bahut khoon|zyada khoon|बहुत खून|ज़्यादा खून|ತುಂಬಾ ರಕ್ತ|rakta jaasti", "mother", "bleeding_heavy"),
-    (r"(severe|bad|terrible|very bad) headache|head (is )?(very )?heavy|tale bhaara|tale tumba novu|tale novu (tumba|jaasti|jasti|hechchu)|(tumba|jaasti|jasti) tale novu|sar (mein )?bahut dard|sir (mein )?bahut dard|सिर में (बहुत|तेज़) दर्द|सिर भारी|ತಲೆ ತುಂಬಾ ನೋವು|ತಲೆ ನೋವು (ಜಾಸ್ತಿ|ತುಂಬಾ)|ತಲೆ ಭಾರ", "mother", "headache_severe"),
+    (r"heavy bleeding|bleeding (a lot|heavily)|lot of blood|bahut khoon|zyada khoon|बहुत खून|ज़्यादा खून|ತುಂಬಾ ರಕ್ತ|rakta jaasti|(ತುಂಬಾ|ಜಾಸ್ತಿ|ಹೆಚ್ಚು) ಬ್ಲೀಡಿಂಗ್|ಬ್ಲೀಡಿಂಗ್ (ತುಂಬಾ|ಜಾಸ್ತಿ|ಹೆಚ್ಚು)|ರಕ್ತ (ತುಂಬಾ|ಜಾಸ್ತಿ) ಹೋಗ|ರಕ್ತಸ್ರಾವ|(tumba|jaasti|jasti) bleeding|bleeding (tumba|jaasti|jasti)|rakta tumba|tumba rakta", "mother", "bleeding_heavy"),
+    (r"(severe|bad|terrible|very bad) headache|head (is )?(very )?heavy|tale bhaara|tale tumba novu|tale novu (tumba|jaasti|jasti|hechchu)|(tumba|jaasti|jasti) tale novu|sar (mein )?bahut dard|sir (mein )?bahut dard|सिर में (बहुत|तेज़) दर्द|सिर भारी|ತಲೆ ತುಂಬಾ ನೋವು|(ತುಂಬಾ|ಜಾಸ್ತಿ) ತಲೆ ?ನೋವು|ತಲೆ ?ನೋವು (ತುಂಬಾ|ಜಾಸ್ತಿ)|tumba talenovu|talenovu (tumba|jaasti)|ತಲೆ ನೋವು (ಜಾಸ್ತಿ|ತುಂಬಾ)|ತಲೆ ಭಾರ", "mother", "headache_severe"),
     (r"blurr(ed|y) vision|can'?t see (clearly|properly)|lights? (blinking|flashing)|aankhon ke aage (andhera|chamak)|kannu manju|धुंधला|आँखों के आगे अंधेरा|ಕಣ್ಣು ಮಂಜು", "mother", "vision_blurred"),
     (r"(face|hands?) (is |are )?swollen|swelling (of|in) (the |her |my )?(face|hands)|chehra sooj|mukha bandide|चेहरा सूज|ಮುಖ ಊದಿ", "mother", "swelling_face_hands"),
     (r"\bfever\b|bukhar|jvara|jwara|बुखार|ज्वर|ಜ್ವರ", None, "fever|feels_hot"),
@@ -77,11 +77,11 @@ PHRASES: list[tuple[str, str | None, str]] = [
     (r"stitch(es)?.{0,25}(red|pus|oozing|leaking|swollen)|wound.{0,15}(red|pus|oozing)|taanke.{0,15}(laal|pani|mawad)|टांके.{0,15}(लाल|पानी|मवाद)|holige kempu", "mother", "wound_red_or_oozing"),
     (r"breast.{0,15}(red|painful|hard|swollen)|stan.{0,10}(laal|dard)|स्तन.{0,10}(लाल|दर्द)|edhe kempu", "mother", "breast_red_painful"),
     (r"calf.{0,10}(pain|swell)|leg (is )?swollen|pindli.{0,10}dard|पिंडली|kaalu oodhide|ಕಾಲು ಊದಿ", "mother", "calf_pain_swelling"),
-    (r"breathless|short(ness)? of breath|can'?t breathe|difficulty breathing|saans phool|saans lene mein (dikkat|takleef)|साँस फूल|साँस लेने में|usiru kashta|ಉಸಿರಾಟ ಕಷ್ಟ", None, "breathless|breathing_fast"),
+    (r"breathless|short(ness)? of breath|can'?t breathe|difficulty breathing|saans phool|saans lene mein (dikkat|takleef)|साँस फूल|साँस लेने में|usiru kashta|ಉಸಿರಾಡ(ೋಕೆ|ಲು) ಆಗ(್ತಾ ಇಲ್ಲ|್ತಿಲ್ಲ|ುತ್ತಿಲ್ಲ|ುತ್ತಾ ಇಲ್ಲ)|ಉಸಿರು ಕಟ್ಟ|ಉಸಿರು (ಸಿಗ್ತಾ|ಸಿಗುತ್ತಿಲ್ಲ)|usiradoke aagtilla|usiru kattutide|ಉಸಿರಾಟ ಕಷ್ಟ", None, "breathless|breathing_fast"),
     (r"chest pain|pain in (her |my )?chest|seene mein dard|सीने में दर्द|edhe novu|ಎದೆ ನೋವು", "mother", "chest_pain"),
     (r"\bfits?\b|seizures?|convulsions?|jhatke|\bdaura\b|दौरा|झटके|ಫಿಟ್ಸ್|ಸೆಳವು", None, "fits|fits"),
     (r"unconscious|fainted|passed out|behosh|बेहोश|moorchhe|ಮೂರ್ಛೆ", "mother", "unconscious"),
-    (r"dizz(y|iness)|chakkar|चक्कर|thale suttu|ತಲೆ ಸುತ್ತು", "mother", "dizziness_fainting"),
+    (r"dizz(y|iness)|chakkar|चक्कर|thale suttu|tale suttu|ತಲೆ ?ಸುತ್ತು|ಮೂರ್ಛೆ ಬರ", "mother", "dizziness_fainting"),
     (r"stopped (the |my |her )?(bp|blood pressure) (medicine|tablets?)|bp ki dawai band|बीपी की दवा बंद", "mother", "stopped_bp_medicine"),
     (r"stopped (the |my |her )?iron|iron.{0,15}(band|stopped|nilsidini)|आयरन.{0,10}बंद", "mother", "stopped_iron"),
     (r"(not|isn'?t|is not|won'?t|stopped) (drinking|feeding|taking)( any)? (milk|feeds?|breast ?milk)|(not|isn'?t|stopped) feeding|doodh nahi?n? pee|दूध नहीं पी|haalu kudiyuttilla|ಹಾಲು ಕುಡಿಯುತ್ತಿಲ್ಲ", "baby", "not_feeding"),

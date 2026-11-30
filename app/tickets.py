@@ -52,8 +52,14 @@ def raise_ticket(store: Store, mother: dict[str, Any], level: str, subjects: lis
             history = _step({"history": history}, changes.get("state", open_t["state"]), "family",
                             "Family said it is normal. Escalation continues.", at)  # fmt: skip
         changes["history"] = history
+        became_red = level == "red" and rank(level) > rank(open_t["level"])
+        if became_red:
+            changes["reason_text"] = reason  # the dashboard leads with what made it red
         store.update("tickets", open_t["id"], **changes)
-        return store.one("SELECT * FROM tickets WHERE id = ?", open_t["id"])  # type: ignore[return-value]
+        updated = store.one("SELECT * FROM tickets WHERE id = ?", open_t["id"])
+        if became_red:  # amber -> red: the family gets the red alert call now, as for a new red alert
+            return notify(store, updated, mother, at)  # type: ignore[arg-type]
+        return updated  # type: ignore[return-value]
 
     dm = decision_maker(mother)
     asha = store.asha(mother.get("asha_id"))

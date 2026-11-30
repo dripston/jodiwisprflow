@@ -79,3 +79,18 @@ def test_summary_mentions_open_alert(store):
     run_checkin(store, m, "severe headache and blurred vision")
     text = summary_text(store, store.mother("m_001"))
     assert "Lakshmi" in text and "red alert" in text
+
+
+def test_amber_raised_to_red_alerts_family(store):
+    m = store.mother("m_001")
+    first = run_checkin(store, m, "There is heavy bleeding", language="en")["ticket"]
+    assert first["level"] == "amber"
+    r = run_checkin(store, store.mother("m_001"), "Heavy bleeding and I feel dizzy", language="en")
+    t = r["ticket"]
+    assert t["level"] == "red" and t["id"] == first["id"]
+    assert "key not set" in t["history"][-1]["note"]  # the red family call was attempted (no keys in tests)
+
+
+def test_kannada_cant_breathe_is_red(store):
+    r = run_checkin(store, store.mother("m_002"), "ನನಗೆ ಉಸಿರಾಡೋಕೆ ಆಗ್ತಾ ಇಲ್ಲ", language="kn")
+    assert r["level"] == "red"

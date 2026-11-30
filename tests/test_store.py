@@ -38,3 +38,9 @@ def test_scripts_fall_back_to_english_and_pick_by_rule():
     assert choose("red", ["B-FEED-01"], "red", "green") == "RED-BABY"
     assert choose("amber", ["B-CORD-01"], "amber", "green") == "AMBER-BABY"
     assert choose("green", [], "green", "green") is None
+
+
+def test_phone_forms_all_match():
+    from app.store import normalise_phone
+    for raw in ["7019142715", "07019142715", "+917019142715", "917019142715", "0091 70191 42715", "+91-70191-42715"]:
+        assert normalise_phone(raw) == "+917019142715", raw

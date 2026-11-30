@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from app import scripts
 from app.calls import pending_purpose
+from app.translate import localise
 from app.config import get_settings
 from app.extract import lexicon_extract
 from app.pipeline import describe, run_checkin, summary_text
@@ -157,7 +158,7 @@ def assess_risk(body: TranscriptIn) -> dict[str, Any]:
     role, m, _ = identify(store, phone)
     if not m:
         return {"level": "green", "rule_ids": [], "say_verbatim": None, "transfer_to": None, "ticket_id": None,
-                "clarify_question": "Which mother are you calling about? Please tell me her phone number."}  # fmt: skip
+                "clarify_question": localise("Which mother are you calling about? Please tell me her phone number.", body.language)}  # fmt: skip
     source = "family_reported" if role == "family" else "mother_reported"
     r = run_checkin(store, m, body.transcript, source=source, source_phone=phone,
                     interaction_id=body.interaction_id, language=body.language)  # fmt: skip
@@ -169,8 +170,7 @@ def assess_risk(body: TranscriptIn) -> dict[str, Any]:
             "ticket_id": (r["ticket"] or {}).get("id")}  # fmt: skip
 
 
-@router.post("/tools/read-summary", dependencies=[Depends(require_secret)])
-def read_summary(body: TranscriptIn) -> dict[str, Any]:
+def _read_summary(body: TranscriptIn) -> dict[str, Any]:
     store = get_store()
     caller = normalise_phone(body.caller_phone or body.phone)
     role, m, asha = identify(store, caller)
@@ -195,8 +195,7 @@ def _mother_for_update(store: Store, caller: str, body: TranscriptIn) -> tuple[s
     return role, m
 
 
-@router.post("/tools/record-update", dependencies=[Depends(require_secret)])
-def record_update(body: TranscriptIn) -> dict[str, Any]:
+def _record_update(body: TranscriptIn) -> dict[str, Any]:
     store = get_store()
     caller = normalise_phone(body.caller_phone or body.phone)
     role, m = _mother_for_update(store, caller, body)
@@ -215,8 +214,7 @@ _WEIGHT = re.compile(r"(\d(?:\.\d+)?)\s*(kg|kilo)", re.IGNORECASE)
 _NAME = re.compile(r"(?:my name is|i am|naanu|mera naam|मेरा नाम)\s+([A-Za-zऀ-ॿಀ-೿]+)", re.IGNORECASE)
 
 
-@router.post("/tools/onboarding-save", dependencies=[Depends(require_secret)])
-def onboarding_save(body: TranscriptIn) -> dict[str, Any]:
+def _onboarding_save(body: TranscriptIn) -> dict[str, Any]:
     store = get_store()
     phone = normalise_phone(body.phone or body.caller_phone)
     m = store.mother_by_phone(phone)
@@ -236,8 +234,7 @@ def onboarding_save(body: TranscriptIn) -> dict[str, Any]:
     return {"pending_id": pid, "readback_text": f"I heard: {fields['name']}, {dtype.replace('_', '-')} delivery{w}. Shall I save this?"}
 
 
-@router.post("/tools/confirm-update", dependencies=[Depends(require_secret)])
-def confirm_update(body: ConfirmIn) -> dict[str, Any]:
+def _confirm_update(body: ConfirmIn) -> dict[str, Any]:
     store = get_store()
     p = store.one("SELECT * FROM pending WHERE id = ?", body.pending_id)
     if not p:
@@ -258,11 +255,11 @@ def confirm_update(body: ConfirmIn) -> dict[str, Any]:
     m = store.mother(p["mother_id"])
     r = run_checkin(store, m, payload["transcript"], source=payload["source"], source_phone=payload["caller"],
                     interaction_id=payload.get("interaction_id") or "")  # type: ignore[arg-type]  # fmt: skip
-    return {"saved": True, "entry_ids": r["saved_entry_ids"], "say": "Saved. Thank you." + (f" {r['say_verbatim']}" if r["say_verbatim"] else "")}
+    # the safety script is already in her language and must stay word for word: kept apart from translation
+    return {"saved": True, "entry_ids": r["saved_entry_ids"], "say": "Saved. Thank you.", "script": r["say_verbatim"] or ""}
 
 
-@router.post("/tools/find-facility", dependencies=[Depends(require_secret)])
-def find_facility(body: FacilityIn) -> dict[str, Any]:
+def _find_facility(body: FacilityIn) -> dict[str, Any]:
     m = get_store().mother_by_phone(body.mother_phone) or {}
     f = nearest_facility(m.get("lat"), m.get("lng"), body.need)
     hours = "open 24 hours" if f["open_24x7"] else "open in the daytime"
@@ -312,3 +309,56 @@ async def sarvam_webhook(request: Request, token: str = Query(default="")) -> di
     transcript = json.dumps(turns, ensure_ascii=False) if turns else str(payload.get("transcript") or "")
     answered = str(payload.get("status", "completed")).lower() not in ("no_answer", "busy", "failed", "not_answered")
     return finish_call(store, phone, str(payload.get("interaction_id") or payload.get("attempt_id") or ""), transcript, answered)
+
+
+# ----------------------------------------------------------------------------- spoken in her language
+
+def _language_for(phone: str = "", mother_id: str = "", fallback: str | None = None) -> str | None:
+    """The language Jodi speaks on this call: the caller's own record first, else the mother's."""
+    store = get_store()
+    if fallback:
+        return fallback
+    if mother_id and (m := store.mother(mother_id)):
+        return m["language"]
+    role, m, _ = identify(store, normalise_phone(phone)) if phone else ("unknown", None, None)
+    return m["language"] if m else None
+
+
+def _spoken(out: dict[str, Any], keys: tuple[str, ...], language: str | None) -> dict[str, Any]:
+    for k in keys:
+        if isinstance(out.get(k), str):
+            out[k] = localise(out[k], language)
+    return out
+
+
+@router.post("/tools/read-summary", dependencies=[Depends(require_secret)])
+def read_summary(body: TranscriptIn) -> dict[str, Any]:
+    out = _read_summary(body)
+    return _spoken(out, ("summary_text",), _language_for(body.caller_phone or body.phone, fallback=body.language))
+
+
+@router.post("/tools/record-update", dependencies=[Depends(require_secret)])
+def record_update(body: TranscriptIn) -> dict[str, Any]:
+    out = _record_update(body)
+    return _spoken(out, ("readback_text",), _language_for(body.caller_phone or body.phone, fallback=body.language))
+
+
+@router.post("/tools/onboarding-save", dependencies=[Depends(require_secret)])
+def onboarding_save(body: TranscriptIn) -> dict[str, Any]:
+    out = _onboarding_save(body)
+    return _spoken(out, ("readback_text",), _language_for(body.phone or body.caller_phone, fallback=body.language))
+
+
+@router.post("/tools/confirm-update", dependencies=[Depends(require_secret)])
+def confirm_update(body: ConfirmIn) -> dict[str, Any]:
+    row = get_store().one("SELECT mother_id FROM pending WHERE id = ?", body.pending_id) or {}
+    out = _spoken(_confirm_update(body), ("say",), _language_for(mother_id=row.get("mother_id") or ""))
+    if script := out.pop("script", ""):
+        out["say"] = f"{out['say']} {script}"
+    return out
+
+
+@router.post("/tools/find-facility", dependencies=[Depends(require_secret)])
+def find_facility(body: FacilityIn) -> dict[str, Any]:
+    out = _find_facility(body)
+    return _spoken(out, ("say_text",), _language_for(body.mother_phone))

@@ -172,7 +172,9 @@ class Store:
 
 
 def normalise_phone(phone: str | None) -> str:
+    """Indian mobile numbers in any form -> +91XXXXXXXXXX. Telephony often sends a trunk 0 (07019142715)."""
     digits = "".join(ch for ch in (phone or "") if ch.isdigit())
+    digits = digits.lstrip("0") if len(digits) > 10 else digits
     if len(digits) == 10:
         digits = "91" + digits
     return f"+{digits}" if digits else ""

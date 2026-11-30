@@ -43,6 +43,13 @@ class Lenient(BaseModel):
     def _text(cls, v: Any) -> str:
         return json.dumps(v, ensure_ascii=False) if isinstance(v, list | dict) else str(v or "")
 
+    @field_validator("language", mode="before", check_fields=False)
+    @classmethod
+    def _lang(cls, v: Any) -> str | None:
+        """Keep en/hi/kn (also from 'kn-IN' or 'Kannada'); an unfilled '@language' becomes None."""
+        code = str(v or "").strip().lower()[:2]
+        return {"ka": "kn"}.get(code, code) if code in {"en", "hi", "kn", "ka"} else None
+
 
 class OnStartIn(Lenient):
     phone: str = ""

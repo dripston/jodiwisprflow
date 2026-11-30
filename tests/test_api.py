@@ -97,3 +97,9 @@ def test_voice_onboarding_new_mother(client):
     assert "Meena" in p["readback_text"]
     client.post("/tools/confirm-update", headers=AUTH, json={"pending_id": p["pending_id"]})
     assert any(m["name"] == "Meena" for m in client.get("/api/mothers").json())
+
+
+def test_unfilled_language_variable_falls_back_to_mother_language(client):
+    r = client.post("/tools/assess-risk", headers=AUTH, json={
+        "phone": "+919800000001", "interaction_id": "i3", "transcript": "fits since morning", "language": "@language"}).json()
+    assert r["level"] == "red" and r["say_verbatim"]

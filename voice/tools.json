@@ -1,0 +1,165 @@
+{
+  "agent": "Jodi postpartum check-in agent (Sarvam Voice Agents)",
+  "variables_from_on_start": [
+    "caller_role",
+    "call_purpose",
+    "language",
+    "mother_name",
+    "day_since_delivery",
+    "delivery_type",
+    "baby_age_days",
+    "focus_topics",
+    "last_summary",
+    "open_ticket",
+    "asha_patient_list"
+  ],
+  "hooks": {
+    "on_start": {
+      "request": {
+        "method": "POST",
+        "url": "{{PUBLIC_BASE_URL}}/hooks/on-start",
+        "headers": {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer {{TOOL_SHARED_SECRET}}"
+        },
+        "body": {
+          "phone": "@UserIdentifier",
+          "interaction_id": "@InteractionID",
+          "direction": "@call_direction"
+        }
+      }
+    },
+    "on_end": {
+      "request": {
+        "method": "POST",
+        "url": "{{PUBLIC_BASE_URL}}/hooks/on-end",
+        "headers": {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer {{TOOL_SHARED_SECRET}}"
+        },
+        "body": {
+          "phone": "@UserIdentifier",
+          "interaction_id": "@InteractionID",
+          "transcript": "@CallTranscript",
+          "duration_seconds": "@CallLength",
+          "answered": true
+        }
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "assess_risk",
+      "description": "Checks what the caller said against Jodi's danger-sign rules. Returns level, a fixed script to read word for word, and a number to transfer to.",
+      "when_to_call": "After every answer that mentions how the mother or baby is, and before ending a check-in.",
+      "request": {
+        "method": "POST",
+        "url": "{{PUBLIC_BASE_URL}}/tools/assess-risk",
+        "headers": {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer {{TOOL_SHARED_SECRET}}"
+        },
+        "body": {
+          "phone": "@UserIdentifier",
+          "interaction_id": "@InteractionID",
+          "transcript": "@CallTranscript",
+          "language": "@language"
+        }
+      }
+    },
+    {
+      "name": "read_summary",
+      "description": "Reads the mother's record aloud to a verified family member, ASHA or doctor. Refuses unknown callers.",
+      "when_to_call": "When a family member, ASHA or doctor asks how she is doing.",
+      "request": {
+        "method": "POST",
+        "url": "{{PUBLIC_BASE_URL}}/tools/read-summary",
+        "headers": {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer {{TOOL_SHARED_SECRET}}"
+        },
+        "body": {
+          "caller_phone": "@UserIdentifier",
+          "interaction_id": "@InteractionID"
+        }
+      }
+    },
+    {
+      "name": "record_update",
+      "description": "Turns an ASHA or doctor's spoken update (BP, weight, medicine) into a pending record entry and a sentence to read back.",
+      "when_to_call": "When an ASHA or doctor gives a measurement or instruction.",
+      "request": {
+        "method": "POST",
+        "url": "{{PUBLIC_BASE_URL}}/tools/record-update",
+        "headers": {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer {{TOOL_SHARED_SECRET}}"
+        },
+        "body": {
+          "caller_phone": "@UserIdentifier",
+          "interaction_id": "@InteractionID",
+          "transcript": "@CallTranscript",
+          "about_mother_phone": null
+        }
+      }
+    },
+    {
+      "name": "confirm_update",
+      "description": "Saves (or drops) the pending update after the caller confirms the read-back.",
+      "when_to_call": "Only after reading readback_text and hearing 'yes'. Send confirmed=false on 'no'.",
+      "request": {
+        "method": "POST",
+        "url": "{{PUBLIC_BASE_URL}}/tools/confirm-update",
+        "headers": {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer {{TOOL_SHARED_SECRET}}"
+        },
+        "body": {
+          "pending_id": "@pending_id",
+          "confirmed": true
+        }
+      }
+    },
+    {
+      "name": "onboarding_save",
+      "description": "Records consent for a registered mother, or registers a new mother from what she says (name, delivery type, baby weight).",
+      "when_to_call": "On an onboarding call, after she agrees to daily check-ins.",
+      "request": {
+        "method": "POST",
+        "url": "{{PUBLIC_BASE_URL}}/tools/onboarding-save",
+        "headers": {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer {{TOOL_SHARED_SECRET}}"
+        },
+        "body": {
+          "phone": "@UserIdentifier",
+          "interaction_id": "@InteractionID",
+          "transcript": "@CallTranscript"
+        }
+      }
+    },
+    {
+      "name": "find_facility",
+      "description": "Finds the nearest suitable government facility (24x7 for emergencies and jaundice light therapy).",
+      "when_to_call": "When the caller asks where to go, or after a red result.",
+      "request": {
+        "method": "POST",
+        "url": "{{PUBLIC_BASE_URL}}/tools/find-facility",
+        "headers": {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer {{TOOL_SHARED_SECRET}}"
+        },
+        "body": {
+          "mother_phone": "@UserIdentifier",
+          "need": "<one of routine_checkup | phototherapy | emergency>",
+          "interaction_id": "@InteractionID"
+        }
+      }
+    }
+  ],
+  "built_in": {
+    "call_transfer": "Transfer to `transfer_to` from assess_risk after reading say_verbatim.",
+    "language_switch": "Allowed: Kannada, Hindi, English."
+  },
+  "outbound_webhook": "Calls placed by the app set webhook_config.url = {{PUBLIC_BASE_URL}}/hooks/sarvam-webhook with metadata.token = TOOL_SHARED_SECRET."
+}

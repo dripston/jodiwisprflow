@@ -9,9 +9,10 @@ from datetime import date, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from app import tickets
+from app import slip, tickets
 from app.calls import place_call
 from app.config import get_settings
 from app.pipeline import refresh_status, run_checkin, summary_text
@@ -361,14 +362,18 @@ def call_detail(interaction_id: str) -> dict[str, Any]:
 
 @router.post("/onboarding/photo")
 async def onboarding_photo(request: Request) -> dict[str, Any]:
-    """Discharge-slip photo. Reading it needs a vision model, which this build does not ship: the ASHA fills the form."""
-    await request.body()
-    return {"job_id": new_id("job"), "fields": None, "status": "done"}
+    """Discharge-slip photo -> Sarvam Document AI job. The page polls the job until the fields are ready."""
+    form = await request.form()
+    upload = form.get("file")
+    if upload is None or isinstance(upload, str):
+        raise HTTPException(422, "attach the slip photo as 'file'")
+    content = await upload.read()
+    return await run_in_threadpool(slip.submit, upload.filename or "slip.jpg", content, upload.content_type or "image/jpeg")
 
 
 @router.get("/onboarding/photo/{job_id}")
 def onboarding_photo_job(job_id: str) -> dict[str, Any]:
-    return {"job_id": job_id, "fields": None, "status": "done"}
+    return slip.poll(job_id)
 
 
 # ----------------------------------------------------------------------------- tickets + ashas

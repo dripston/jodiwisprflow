@@ -125,25 +125,79 @@ def spoken_phone(phone: str) -> str:
     return " ".join(phone[-10:])
 
 
-def registered_details(store: Store, m: dict[str, Any]) -> str:
-    """Her record in plain words, as the onboarding read-back says it (same wording as the agent's prompt expects)."""
-    parts: list[str] = []
+_FORM = re.compile(r"^(tab|tablet|cap|capsule|inj|injection|syp|syrup)\.?\s+", re.I)
+
+# Read-backs are built in her language from fixed phrases, never machine-translated: translation was seen
+# changing a dose (100 mg -> 200) and splitting "2.6 kg". Names, numbers and doses are kept exactly as recorded.
+WORDS: dict[str, dict[str, str]] = {
+    "en": {"delivered": "delivery on {d}", "c_section": "C-section", "normal": "normal delivery", "assisted": "assisted delivery",
+           "problems": "problems in pregnancy: {x}", "weight": "baby {w} kilograms at birth", "weeks": "born at {n} weeks",
+           "medicines": "medicines: {x}", "family": "family contact {name}, {rel}, number {num}", "mg": "milligram",
+           "1x": "once a day", "2x": "two times a day", "3x": "three times a day", "and": "and",
+           "readback": "I heard: {x}. Do you agree that Jodi keeps your and your baby's health record and shares it only "
+                       "with your family and ASHA, and shall I save this?"},
+    "kn": {"delivered": "ಹೆರಿಗೆ ದಿನಾಂಕ {d}", "c_section": "ಸಿಸೇರಿಯನ್ ಹೆರಿಗೆ", "normal": "ಸಹಜ ಹೆರಿಗೆ", "assisted": "ಸಹಾಯದ ಹೆರಿಗೆ",
+           "problems": "ಗರ್ಭಾವಸ್ಥೆಯ ತೊಂದರೆ: {x}", "weight": "ಮಗುವಿನ ಹುಟ್ಟು ತೂಕ {w} ಕಿಲೋ", "weeks": "{n} ವಾರಕ್ಕೆ ಹುಟ್ಟಿದೆ",
+           "medicines": "ಔಷಧಿಗಳು: {x}", "family": "ಕುಟುಂಬದ ಸಂಪರ್ಕ {name}, {rel}, ನಂಬರ್ {num}", "mg": "ಮಿಲಿಗ್ರಾಂ",
+           "1x": "ದಿನಕ್ಕೆ ಒಂದು ಬಾರಿ", "2x": "ದಿನಕ್ಕೆ ಎರಡು ಬಾರಿ", "3x": "ದಿನಕ್ಕೆ ಮೂರು ಬಾರಿ", "and": "ಮತ್ತು",
+           "readback": "ನಿಮ್ಮ ದಾಖಲೆಯಲ್ಲಿ ಇರುವುದು: {x}. ಜೋಡಿ ನಿಮ್ಮ ಮತ್ತು ನಿಮ್ಮ ಮಗುವಿನ ಆರೋಗ್ಯ ದಾಖಲೆಯನ್ನು ಇಟ್ಟುಕೊಂಡು, ನಿಮ್ಮ ಕುಟುಂಬ "
+                       "ಮತ್ತು ಆಶಾ ಅವರ ಜೊತೆ ಮಾತ್ರ ಹಂಚಿಕೊಳ್ಳಲು ನೀವು ಒಪ್ಪುತ್ತೀರಾ? ನಾನು ಇದನ್ನು ಉಳಿಸಲಾ?"},
+    "hi": {"delivered": "डिलीवरी {d} को", "c_section": "सिज़ेरियन डिलीवरी", "normal": "नॉर्मल डिलीवरी", "assisted": "असिस्टेड डिलीवरी",
+           "problems": "प्रेग्नेंसी में समस्या: {x}", "weight": "जन्म के समय बच्चे का वज़न {w} किलो", "weeks": "{n} हफ़्ते में जन्म",
+           "medicines": "दवाइयाँ: {x}", "family": "परिवार का संपर्क {name}, {rel}, नंबर {num}", "mg": "मिलीग्राम",
+           "1x": "दिन में एक बार", "2x": "दिन में दो बार", "3x": "दिन में तीन बार", "and": "और",
+           "readback": "आपके रिकॉर्ड में है: {x}। क्या आप मानती हैं कि जोडी आपका और आपके बच्चे का हेल्थ रिकॉर्ड रखे और उसे सिर्फ़ "
+                       "आपके परिवार और आशा के साथ साझा करे? क्या मैं इसे सेव कर दूँ?"},
+}  # fmt: skip
+RELATION = {"kn": {"husband": "ಗಂಡ", "mother": "ಅಮ್ಮ", "mother-in-law": "ಅತ್ತೆ", "father": "ಅಪ್ಪ", "brother": "ಅಣ್ಣ"},
+            "hi": {"husband": "पति", "mother": "माँ", "mother-in-law": "सास", "father": "पिता", "brother": "भाई"}}  # fmt: skip
+COMPLICATION = {"kn": {"high_bp_in_pregnancy": "ಗರ್ಭಾವಸ್ಥೆಯಲ್ಲಿ ಹೆಚ್ಚಿನ ಬಿಪಿ", "gestational_hypertension": "ಗರ್ಭಾವಸ್ಥೆಯಲ್ಲಿ ಹೆಚ್ಚಿನ ಬಿಪಿ",
+                       "gestational hypertension": "ಗರ್ಭಾವಸ್ಥೆಯಲ್ಲಿ ಹೆಚ್ಚಿನ ಬಿಪಿ", "preterm": "ಅವಧಿಗೆ ಮುಂಚೆ ಹೆರಿಗೆ",
+                       "gestational_diabetes": "ಗರ್ಭಾವಸ್ಥೆಯ ಸಕ್ಕರೆ ಕಾಯಿಲೆ", "anaemia": "ರಕ್ತಹೀನತೆ"},
+                "hi": {"high_bp_in_pregnancy": "प्रेग्नेंसी में हाई बीपी", "gestational_hypertension": "प्रेग्नेंसी में हाई बीपी",
+                       "gestational hypertension": "प्रेग्नेंसी में हाई बीपी", "preterm": "समय से पहले डिलीवरी",
+                       "gestational_diabetes": "प्रेग्नेंसी में शुगर", "anaemia": "खून की कमी"}}  # fmt: skip
+
+
+def _w(lang: str) -> dict[str, str]:
+    return WORDS.get(lang, WORDS["en"])
+
+
+def speakable_medicine(text: str, lang: str = "en") -> str:
+    """'Tab. Iron & Folic Acid (IFA) 100 mg twice daily' -> 'Iron and Folic Acid 100 milligram two times a day'.
+    The drug name and the dose number are kept exactly; only the words around them are said in her language."""
+    w = _w(lang)
+    t = _FORM.sub("", (text or "").strip())
+    t = re.sub(r"\([^)]*\)", "", t).replace("&", f" {w['and']} ").replace("/", " ")
+    t = re.sub(r"(\d)\s*mg\b", rf"\1 {w['mg']}", t, flags=re.I)
+    t = re.sub(r"\bonce (daily|a day)\b|\bOD\b", w["1x"], t, flags=re.I)
+    t = re.sub(r"\btwice (daily|a day)\b|\bBD\b", w["2x"], t, flags=re.I)
+    t = re.sub(r"\b(thrice|three times) (daily|a day)\b|\bTDS\b", w["3x"], t, flags=re.I)
+    return re.sub(r"\s+", " ", t).strip(" ,;")
+
+
+def registered_details(store: Store, m: dict[str, Any], lang: str = "en") -> str:
+    """Her record in plain spoken words, in her language (English for the agent's own context)."""
+    w, parts = _w(lang), []
     if d := m.get("delivery_date"):
         dd = date.fromisoformat(d)
-        parts.append(f"delivery on {dd.day} {dd.strftime('%B')}")
-    parts.append({"c_section": "C-section", "assisted": "assisted delivery"}.get(m.get("delivery_type") or "", "normal delivery"))
+        parts.append(w["delivered"].format(d=f"{dd.day} {dd.strftime('%B')}"))
+    dtype = m.get("delivery_type") or "normal"
+    parts.append(w.get(dtype, w["normal"]))
     if c := m.get("complications"):
-        parts.append("problems in pregnancy: " + ", ".join(x.replace("_", " ") for x in c))
+        names = COMPLICATION.get(lang, {})
+        parts.append(w["problems"].format(x=", ".join(dict.fromkeys(names.get(x.lower(), x.replace("_", " ")) for x in c))))
     if g := m.get("birth_weight_grams"):
-        parts.append(f"baby {g / 1000:g} kilograms at birth")
-    if w := m.get("gestation_weeks"):
-        parts.append(f"born at {w} weeks")
+        parts.append(w["weight"].format(w=f"{g / 1000:g}"))
+    if n := m.get("gestation_weeks"):
+        parts.append(w["weeks"].format(n=n))
     meds = [e["value"] for e in store.entries(m["id"]) if e["kind"] == "medicine"]
     if meds:
-        parts.append("medicines: " + "; ".join(dict.fromkeys(meds)))
+        parts.append(w["medicines"].format(x="; ".join(dict.fromkeys(speakable_medicine(x, lang) for x in meds))))
     fam = next((f for f in m.get("family") or [] if f.get("decision_maker")), None) or next(iter(m.get("family") or []), None)
     if fam:
-        parts.append(f"family contact {fam['name']}, {fam.get('relation', '')}, number {spoken_phone(fam['phone'])}")
+        rel = RELATION.get(lang, {}).get((fam.get("relation") or "").lower(), fam.get("relation") or "")
+        parts.append(w["family"].format(name=fam["name"], rel=rel, num=spoken_phone(fam["phone"])))
     return "; ".join(parts)
 
 
@@ -288,9 +342,9 @@ def _onboarding_save(body: TranscriptIn) -> dict[str, Any]:
     if m:  # already registered by her ASHA: read the record back, one yes = consent
         pid = new_id("p")
         store.insert("pending", {"id": pid, "mother_id": m["id"], "created_at": iso(), "payload": {"kind": "consent"}})
-        return {"pending_id": pid, "readback_text": (
-            f"I heard: {registered_details(store, m)}. Do you agree that Jodi keeps your and your baby's health record "
-            "and shares it only with your family and ASHA, and shall I save this?")}
+        lang = m.get("language") or "en"  # built in her language: not machine-translated (see WORDS)
+        return {"pending_id": pid, "native": True,
+                "readback_text": _w(lang)["readback"].format(x=registered_details(store, m, lang))}
     text = body.transcript
     dtype = "c_section" if re.search(r"c-?section|caesarean|cesarean|operation|ಆಪರೇಷನ್|ऑपरेशन", text, re.I) else "normal"
     weight = _WEIGHT.search(text)
@@ -398,6 +452,8 @@ def _language_for(phone: str = "", mother_id: str = "", fallback: str | None = N
 
 
 def _spoken(out: dict[str, Any], keys: tuple[str, ...], language: str | None) -> dict[str, Any]:
+    if out.pop("native", False):  # already written in her language with exact numbers
+        return out
     for k in keys:
         if isinstance(out.get(k), str):
             out[k] = localise(out[k], language)

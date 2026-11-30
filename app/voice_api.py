@@ -1,0 +1,304 @@
+"""Endpoints the Sarvam voice agent calls: lifecycle hooks and mid-call tools.
+
+Every request carries `Authorization: Bearer <TOOL_SHARED_SECRET>`. Replies are short strings the
+agent can speak or store in its variables. Tools answer quickly (Sarvam waits ~10 s at most).
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import re
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, field_validator
+
+from app import scripts
+from app.calls import pending_purpose
+from app.config import get_settings
+from app.extract import lexicon_extract
+from app.pipeline import describe, run_checkin, summary_text
+from app.seed import nearest_facility
+from app.store import Store, day_since, get_store, iso, new_id, normalise_phone
+
+router = APIRouter(tags=["voice"])
+
+
+def require_secret(authorization: str | None = Header(default=None)) -> None:
+    secret = get_settings().tool_shared_secret
+    if not secret:
+        raise HTTPException(401, "voice tools are off: TOOL_SHARED_SECRET is not set")
+    if not authorization or not hmac.compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
+        raise HTTPException(401, "unauthorized")
+
+
+class Lenient(BaseModel):
+    """Sarvam sends some fields as lists or numbers; accept them as text."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    @field_validator("transcript", mode="before", check_fields=False)
+    @classmethod
+    def _text(cls, v: Any) -> str:
+        return json.dumps(v, ensure_ascii=False) if isinstance(v, list | dict) else str(v or "")
+
+
+class OnStartIn(Lenient):
+    phone: str = ""
+    interaction_id: str = ""
+    direction: str | None = None
+
+
+class TranscriptIn(Lenient):
+    phone: str = ""
+    caller_phone: str = ""
+    interaction_id: str = ""
+    transcript: str = ""
+    language: str | None = None
+    about_mother_phone: str | None = None
+
+
+class OnEndIn(TranscriptIn):
+    duration_seconds: Any = None
+    answered: bool = True
+
+
+class ConfirmIn(BaseModel):
+    pending_id: str
+    confirmed: bool = True
+
+
+class FacilityIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    mother_phone: str = ""
+    need: str = "routine_checkup"
+
+
+# ----------------------------------------------------------------------------- who is calling
+
+def identify(store: Store, phone: str) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
+    """(role, mother, asha) for a phone number."""
+    if m := store.mother_by_phone(phone):
+        return "mother", m, store.asha(m.get("asha_id"))
+    if m := store.mother_by_family_phone(phone):
+        return "family", m, store.asha(m.get("asha_id"))
+    if a := store.asha_by_phone(phone):
+        return "asha", None, a
+    return "unknown", None, None
+
+
+def asha_list(store: Store, asha: dict[str, Any]) -> list[dict[str, Any]]:
+    order = {"red": 0, "amber": 1, "green": 2}
+    mine = [m for m in store.mothers() if m.get("asha_id") == asha["id"]]
+    return sorted(mine, key=lambda m: (order[worst_of(m)], -day_since(m["delivery_date"])))
+
+
+def worst_of(m: dict[str, Any]) -> str:
+    return max((m.get("status") or "green", m.get("baby_status") or "green"), key=["green", "amber", "red"].index)
+
+
+def focus_topics(day: int) -> str:
+    topics = ["bleeding", "headache or vision", "fever", "stitches"]
+    baby = ["feeding", "breathing", "warmth"]
+    if 2 <= day <= 7:
+        baby.append("yellow skin (jaundice window)")
+    if day >= 5:
+        baby.append("wet nappies")
+    return f"Mother: {', '.join(topics)}. Baby: {', '.join(baby)}."
+
+
+@router.post("/hooks/on-start", dependencies=[Depends(require_secret)])
+def on_start(body: OnStartIn) -> dict[str, str]:
+    store = get_store()
+    phone = normalise_phone(body.phone)
+    role, m, asha = identify(store, phone)
+    out = {"caller_role": role, "call_purpose": "inbound", "language": "en", "mother_name": "", "day_since_delivery": "",
+           "delivery_type": "", "baby_age_days": "", "focus_topics": "", "last_summary": "", "open_ticket": "none",
+           "asha_patient_list": ""}  # fmt: skip
+    if m:
+        day = day_since(m["delivery_date"])
+        placed = pending_purpose(store, phone)
+        purpose = placed["purpose"] if placed and body.direction != "inbound" else "inbound"
+        if role == "mother" and not m.get("consent_at"):
+            purpose = "onboarding"
+        if placed and body.interaction_id:
+            store.update("calls", placed["id"], interaction_id=body.interaction_id)
+        t = store.open_ticket(m["id"])
+        out.update(call_purpose=purpose if role == "mother" or purpose == "family_alert" else "inbound",
+                   language=m["language"], mother_name=m["name"], day_since_delivery=str(day),
+                   delivery_type=str(m["delivery_type"] or ""), baby_age_days=str(day), focus_topics=focus_topics(day),
+                   last_summary=summary_text(store, m),
+                   open_ticket=f"{t['level']}: {t['reason_text']}" if t else "none")  # fmt: skip
+    elif asha:
+        mine = asha_list(store, asha)
+        out.update(call_purpose="asha", mother_name="", asha_patient_list=" ".join(
+            f"{i}. {x['name']}, day {day_since(x['delivery_date'])}, {worst_of(x)}." for i, x in enumerate(mine[:5], 1)))
+    store.insert("calls", {"id": new_id("c"), "mother_id": (m or {}).get("id", ""), "phone": phone, "direction": body.direction or "inbound",
+                           "purpose": out["call_purpose"], "interaction_id": body.interaction_id, "status": "started",
+                           "transcript": "", "note": role, "created_at": iso()})  # fmt: skip
+    return out
+
+
+@router.post("/tools/assess-risk", dependencies=[Depends(require_secret)])
+def assess_risk(body: TranscriptIn) -> dict[str, Any]:
+    store = get_store()
+    phone = normalise_phone(body.phone or body.caller_phone)
+    role, m, _ = identify(store, phone)
+    if not m:
+        return {"level": "green", "rule_ids": [], "say_verbatim": None, "transfer_to": None, "ticket_id": None,
+                "clarify_question": "Which mother are you calling about? Please tell me her phone number."}  # fmt: skip
+    source = "family_reported" if role == "family" else "mother_reported"
+    r = run_checkin(store, m, body.transcript, source=source, source_phone=phone,
+                    interaction_id=body.interaction_id, language=body.language)  # fmt: skip
+    say = r["say_verbatim"]
+    if r["dismissal_reply"]:
+        say = f"{say} {r['dismissal_reply']}" if say else r["dismissal_reply"]
+    return {"level": r["level"], "rule_ids": [x["rule_id"] for x in r["rules"]], "say_verbatim": say,
+            "transfer_to": r["transfer_to"], "clarify_question": None,
+            "ticket_id": (r["ticket"] or {}).get("id")}  # fmt: skip
+
+
+@router.post("/tools/read-summary", dependencies=[Depends(require_secret)])
+def read_summary(body: TranscriptIn) -> dict[str, Any]:
+    store = get_store()
+    caller = normalise_phone(body.caller_phone or body.phone)
+    role, m, asha = identify(store, caller)
+    if role == "asha" and body.about_mother_phone:
+        target = store.mother_by_phone(body.about_mother_phone)
+        if target and target.get("asha_id") == asha["id"]:  # type: ignore[index]
+            m = target
+    if not m:
+        return {"allowed": False, "summary_text": scripts.say("NOT-ALLOWED", "en")}
+    return {"allowed": True, "summary_text": summary_text(store, m)}
+
+
+def _mother_for_update(store: Store, caller: str, body: TranscriptIn) -> tuple[str, dict[str, Any] | None]:
+    role, m, asha = identify(store, caller)
+    if body.about_mother_phone:
+        m = store.mother_by_phone(body.about_mother_phone) or m
+    if not m and asha:  # ASHA names the mother: "Lakshmi's BP is 150 over 100"
+        for x in asha_list(store, asha):
+            if re.search(rf"\b{re.escape(x['name'])}\b", body.transcript, re.IGNORECASE):
+                m = x
+                break
+    return role, m
+
+
+@router.post("/tools/record-update", dependencies=[Depends(require_secret)])
+def record_update(body: TranscriptIn) -> dict[str, Any]:
+    store = get_store()
+    caller = normalise_phone(body.caller_phone or body.phone)
+    role, m = _mother_for_update(store, caller, body)
+    if not m:
+        return {"pending_id": None, "readback_text": "Which mother is this about? Please say her name or phone number."}
+    facts = lexicon_extract(body.transcript).facts
+    heard = ", ".join(describe(f.code, f.present, f.number) for f in facts) or "a note"
+    source = {"asha": "asha_measured", "family": "family_reported", "mother": "mother_reported"}.get(role, "doctor_verified")
+    pid = new_id("p")
+    store.insert("pending", {"id": pid, "mother_id": m["id"], "created_at": iso(), "payload": {
+        "kind": "update", "transcript": body.transcript, "source": source, "caller": caller, "interaction_id": body.interaction_id}})
+    return {"pending_id": pid, "readback_text": f"I heard for {m['name']}: {heard}. Shall I save this?"}
+
+
+_WEIGHT = re.compile(r"(\d(?:\.\d+)?)\s*(kg|kilo)", re.IGNORECASE)
+_NAME = re.compile(r"(?:my name is|i am|naanu|mera naam|मेरा नाम)\s+([A-Za-zऀ-ॿಀ-೿]+)", re.IGNORECASE)
+
+
+@router.post("/tools/onboarding-save", dependencies=[Depends(require_secret)])
+def onboarding_save(body: TranscriptIn) -> dict[str, Any]:
+    store = get_store()
+    phone = normalise_phone(body.phone or body.caller_phone)
+    m = store.mother_by_phone(phone)
+    if m:  # already registered by her ASHA: read the record back, one yes = consent
+        pid = new_id("p")
+        store.insert("pending", {"id": pid, "mother_id": m["id"], "created_at": iso(), "payload": {"kind": "consent"}})
+        return {"pending_id": pid, "readback_text": f"Already registered. {summary_text(store, m)} Is this correct, and may I call you during these 42 days?"}
+    text = body.transcript
+    dtype = "c_section" if re.search(r"c-?section|caesarean|cesarean|operation|ಆಪರೇಷನ್|ऑपरेशन", text, re.I) else "normal"
+    weight = _WEIGHT.search(text)
+    name = _NAME.search(text)
+    fields = {"name": name.group(1).title() if name else "New mother", "phone": phone, "delivery_type": dtype,
+              "birth_weight_grams": int(float(weight.group(1)) * 1000) if weight else None}  # fmt: skip
+    pid = new_id("p")
+    store.insert("pending", {"id": pid, "mother_id": "", "created_at": iso(), "payload": {"kind": "onboarding", "fields": fields}})
+    w = f", baby {fields['birth_weight_grams'] / 1000:.1f} kilograms" if fields["birth_weight_grams"] else ""
+    return {"pending_id": pid, "readback_text": f"I heard: {fields['name']}, {dtype.replace('_', '-')} delivery{w}. Shall I save this?"}
+
+
+@router.post("/tools/confirm-update", dependencies=[Depends(require_secret)])
+def confirm_update(body: ConfirmIn) -> dict[str, Any]:
+    store = get_store()
+    p = store.one("SELECT * FROM pending WHERE id = ?", body.pending_id)
+    if not p:
+        return {"saved": False, "entry_ids": [], "say": "I could not find that update. Please tell me again."}
+    store.db.execute("DELETE FROM pending WHERE id = ?", (p["id"],))
+    if not body.confirmed:
+        return {"saved": False, "entry_ids": [], "say": "Okay, I have not saved it. Please tell me the correct details."}
+    payload = p["payload"]
+    if payload["kind"] == "consent":
+        store.update("mothers", p["mother_id"], consent_at=iso())
+        e = store.add_entry(p["mother_id"], subject="mother", kind="onboarding", source="mother_reported", value="Consent given on the call")
+        return {"saved": True, "entry_ids": [e["id"]], "say": "Thank you. Saved."}
+    if payload["kind"] == "onboarding":
+        from app.api import register_mother
+
+        m = register_mother(store, {**payload["fields"], "consent": True})
+        return {"saved": True, "entry_ids": [], "say": f"Thank you {m['name']}. Your record is ready."}
+    m = store.mother(p["mother_id"])
+    r = run_checkin(store, m, payload["transcript"], source=payload["source"], source_phone=payload["caller"],
+                    interaction_id=payload.get("interaction_id") or "")  # type: ignore[arg-type]  # fmt: skip
+    return {"saved": True, "entry_ids": r["saved_entry_ids"], "say": "Saved. Thank you." + (f" {r['say_verbatim']}" if r["say_verbatim"] else "")}
+
+
+@router.post("/tools/find-facility", dependencies=[Depends(require_secret)])
+def find_facility(body: FacilityIn) -> dict[str, Any]:
+    m = get_store().mother_by_phone(body.mother_phone) or {}
+    f = nearest_facility(m.get("lat"), m.get("lng"), body.need)
+    hours = "open 24 hours" if f["open_24x7"] else "open in the daytime"
+    return {"facility_id": f["id"], "say_text": f"{f['name']}, {f['distance_km']:g} kilometres away, {hours}.", "distance_km": f["distance_km"]}
+
+
+def finish_call(store: Store, phone: str, interaction_id: str, transcript: str, answered: bool) -> dict[str, Any]:
+    """End of a call: idempotent per interaction id."""
+    done = store.one("SELECT * FROM calls WHERE interaction_id = ? AND status = 'done'", interaction_id) if interaction_id else None
+    if done:
+        return {"ok": True, "duplicate": True}
+    role, m, _ = identify(store, phone)
+    level = None
+    if m and not answered:
+        store.add_entry(m["id"], subject="mother", kind="call", source="system", value="Call not answered")
+    elif m and transcript.strip() and role in ("mother", "family"):
+        r = run_checkin(store, m, transcript, source="family_reported" if role == "family" else "mother_reported",
+                        source_phone=phone, interaction_id=interaction_id)  # fmt: skip
+        level = r["level"]
+        store.add_entry(m["id"], subject="mother", kind="call", source="system", interaction_id=interaction_id,
+                        value=f"Voice check-in ({role}) finished: {r['level']}")  # fmt: skip
+    store.insert("calls", {"id": new_id("c"), "mother_id": (m or {}).get("id", ""), "phone": phone, "direction": "-",
+                           "purpose": "end", "interaction_id": interaction_id, "status": "done",
+                           "transcript": transcript[:20000], "note": role, "created_at": iso()})  # fmt: skip
+    return {"ok": True, "level": level}
+
+
+@router.post("/hooks/on-end", dependencies=[Depends(require_secret)])
+def on_end(body: OnEndIn) -> dict[str, Any]:
+    return finish_call(get_store(), normalise_phone(body.phone or body.caller_phone), body.interaction_id, body.transcript, body.answered)
+
+
+@router.post("/hooks/sarvam-webhook")
+async def sarvam_webhook(request: Request, token: str = Query(default="")) -> dict[str, Any]:
+    """Sarvam's call-status webhook cannot send our bearer header; it echoes the token we put in metadata."""
+    payload: dict[str, Any] = await request.json()
+    meta = payload.get("metadata") or (payload.get("webhook_config") or {}).get("metadata") or {}
+    secret = get_settings().tool_shared_secret
+    supplied = token or str(meta.get("token") or "")
+    if not secret or not hmac.compare_digest(supplied.encode(), secret.encode()):
+        raise HTTPException(401, "unauthorized")
+    store = get_store()
+    phone = normalise_phone(payload.get("user_phone_number") or payload.get("phone") or "")
+    if not phone and meta.get("mother_id"):
+        phone = (store.mother(meta["mother_id"]) or {}).get("phone", "")
+    turns = payload.get("interaction_transcript") or []
+    transcript = json.dumps(turns, ensure_ascii=False) if turns else str(payload.get("transcript") or "")
+    answered = str(payload.get("status", "completed")).lower() not in ("no_answer", "busy", "failed", "not_answered")
+    return finish_call(store, phone, str(payload.get("interaction_id") or payload.get("attempt_id") or ""), transcript, answered)

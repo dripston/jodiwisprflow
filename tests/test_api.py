@@ -126,3 +126,19 @@ def test_unfilled_language_variable_falls_back_to_mother_language(client):
     r = client.post("/tools/assess-risk", headers=AUTH, json={
         "phone": "+919800000001", "interaction_id": "i3", "transcript": "fits since morning", "language": "@language"}).json()
     assert r["level"] == "red" and r["say_verbatim"]
+
+
+def test_register_existing_phone_updates_and_uses_slip(client):
+    from app import slip
+    slip.JOBS["job_t"] = {"job_id": "job_t", "phone": "+919800000001", "status": "done", "created_at": "2026-11-30T10:00:00+05:30",
+                          "fields": {"delivery_type": "c_section", "complications": ["gestational_hypertension"],
+                                     "baby_birth_weight_grams": 2600, "gestation_weeks": 38, "delivery_date": None,
+                                     "medicines": [{"name": "Tab. Labetalol", "dose": "100 mg", "frequency": "twice daily"}]}}
+    body = {"name": "Lakshmi R", "phone": "9800000001", "language": "kn", "delivery_date": "2026-11-12",
+            "family": [{"name": "Ravi", "relation": "husband", "phone": "9800000002", "decision_maker": True}]}
+    r = client.post("/api/onboarding/register", json=body)
+    assert r.status_code == 200 and r.json()["mother"]["id"] == "m_001"
+    m = r.json()["mother"]
+    assert m["name"] == "Lakshmi R" and m["delivery_type"] == "c_section" and r.json()["baby"]["birth_weight_grams"] == 2600
+    assert any(e["kind"] == "medicine" for e in client.get("/api/mothers/m_001/timeline").json())
+    assert client.post("/api/onboarding/register", json=body).status_code == 200  # twice is fine too

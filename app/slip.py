@@ -79,8 +79,8 @@ def _confidence(annotations: Any) -> dict[str, float]:
     return conf
 
 
-def submit(filename: str, content: bytes, content_type: str) -> dict[str, Any]:
-    job = {"job_id": new_id("job"), "provider_id": None, "status": "pending", "fields": None, "created_at": iso()}
+def submit(filename: str, content: bytes, content_type: str, phone: str = "") -> dict[str, Any]:
+    job = {"job_id": new_id("job"), "provider_id": None, "status": "pending", "fields": None, "created_at": iso(), "phone": phone}
     if not get_settings().sarvam_api_key:
         job.update(status="done", fields=_empty("SARVAM_API_KEY not set: type her details in"))
     else:
@@ -132,3 +132,12 @@ def _check(job_id: str) -> None:
             log.warning("document ai poll failed: %s", exc)
         if job["status"] == "pending" and (now() - parse_iso(job["created_at"])).total_seconds() > 120:
             job.update(status="done", fields=_empty("Reading the slip timed out"))
+
+
+def latest_fields(phone: str) -> dict[str, Any]:
+    """What the most recent finished slip read for this phone found (empty values dropped)."""
+    done = [j for j in JOBS.values() if j.get("phone") == phone and j["status"] == "done" and j["fields"]]
+    if not done:
+        return {}
+    fields = max(done, key=lambda j: j["created_at"])["fields"]
+    return {k: v for k, v in fields.items() if k in FIELDS and v not in (None, [], "")}

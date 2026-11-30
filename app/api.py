@@ -269,7 +269,7 @@ class RegisterIn(BaseModel):
     phone: str = Field(min_length=10)
     language: str = "kn"
     delivery_date: str | None = None
-    delivery_type: str | None = "normal"
+    delivery_type: str | None = None
     complications: list[str] = []
     birth_weight_grams: int | None = None
     gestation_weeks: int | None = None
@@ -279,25 +279,40 @@ class RegisterIn(BaseModel):
 
 
 def register_mother(store: Store, data: dict[str, Any]) -> dict[str, Any]:
+    """Create her record, or update it if this phone is already known (re-onboarding, or a seeded demo phone).
+    Fields read from her discharge slip fill whatever the ASHA did not type; what the ASHA typed wins."""
     phone = normalise_phone(data["phone"])
-    if store.mother_by_phone(phone):
-        raise HTTPException(409, "a mother with this phone is already registered")
-    mid = new_id("m")
-    delivered = data.get("delivery_date") or now().date().isoformat()
-    store.insert("mothers", {
-        "id": mid, "name": data["name"].strip(), "phone": phone, "language": data.get("language") or "kn",
-        "delivery_date": delivered, "delivery_type": data.get("delivery_type") or "normal",
-        "complications": data.get("complications") or [],
+    read = slip.latest_fields(phone)
+    typed = {k: v for k, v in data.items() if v not in (None, [], "")}
+    merged = {**read, **typed}
+    weight = merged.get("birth_weight_grams") or merged.get("baby_birth_weight_grams")
+    delivered = merged.get("delivery_date") or now().date().isoformat()
+    record = {
+        "name": data["name"].strip(), "language": merged.get("language") or "kn", "delivery_date": delivered,
+        "delivery_type": merged.get("delivery_type") or "normal", "complications": merged.get("complications") or [],
         "family": [{**f, "phone": normalise_phone(f["phone"])} for f in data.get("family") or []],
-        "asha_id": data.get("asha_id") or "a_001", "baby_name": None, "birth_weight_grams": data.get("birth_weight_grams"),
-        "gestation_weeks": data.get("gestation_weeks"), "lat": 12.9716, "lng": 77.5946, "status": "green",
-        "baby_status": "green", "consent_at": iso() if data.get("consent") else None, "created_at": iso(),
-    })  # fmt: skip
-    w = data.get("birth_weight_grams")
-    store.add_entry(mid, subject="mother", kind="onboarding", source="asha_measured" if not data.get("consent") else "mother_reported",
-                    value=f"Registered: {str(data.get('delivery_type') or 'normal').replace('_', '-')} delivery on {delivered}" + (f"; baby {w} g" if w else ""))  # fmt: skip
-    for c in data.get("complications") or []:
-        store.add_entry(mid, subject="mother", kind="note", source="asha_measured", value=c.replace("_", " ").capitalize())
+        "asha_id": merged.get("asha_id") or "a_001", "birth_weight_grams": weight,
+        "gestation_weeks": merged.get("gestation_weeks"), "status": "green", "baby_status": "green",
+        "consent_at": iso() if data.get("consent") else None,
+    }  # fmt: skip
+    existing = store.mother_by_phone(phone)
+    if existing:
+        mid = existing["id"]  # keep her alert status: re-registering never clears a danger sign
+        store.update("mothers", mid, **{k: v for k, v in record.items() if k not in {"status", "baby_status"}})
+    else:
+        mid = new_id("m")
+        store.insert("mothers", {"id": mid, "phone": phone, "baby_name": None, "lat": 12.9716, "lng": 77.5946,
+                                 "created_at": iso(), **record})  # fmt: skip
+    source = "document_extracted" if read else "asha_measured"
+    store.add_entry(mid, subject="mother", kind="onboarding", source=source,
+                    value=f"Registered: {record['delivery_type'].replace('_', '-')} delivery on {delivered}"
+                          + (f"; baby {weight} g" if weight else "")
+                          + (f" at {record['gestation_weeks']} weeks" if record["gestation_weeks"] else ""))  # fmt: skip
+    for c in record["complications"]:
+        store.add_entry(mid, subject="mother", kind="note", source=source, value=c.replace("_", " ").capitalize())
+    for med in merged.get("medicines") or []:
+        what = " ".join(x for x in (med.get("name"), med.get("dose"), med.get("frequency")) if x)
+        store.add_entry(mid, subject="mother", kind="medicine", source="document_extracted", value=what)
     return store.mother(mid)  # type: ignore[return-value]
 
 
@@ -368,7 +383,8 @@ async def onboarding_photo(request: Request) -> dict[str, Any]:
     if upload is None or isinstance(upload, str):
         raise HTTPException(422, "attach the slip photo as 'file'")
     content = await upload.read()
-    return await run_in_threadpool(slip.submit, upload.filename or "slip.jpg", content, upload.content_type or "image/jpeg")
+    phone = normalise_phone(str(form.get("phone") or ""))
+    return await run_in_threadpool(slip.submit, upload.filename or "slip.jpg", content, upload.content_type or "image/jpeg", phone)
 
 
 @router.get("/onboarding/photo/{job_id}")

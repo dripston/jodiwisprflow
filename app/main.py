@@ -80,7 +80,7 @@ def create_app() -> FastAPI:
         if path and file.is_file() and DIST.resolve() in file.parents:
             return FileResponse(file)
         if (DIST / "index.html").exists():
-            return FileResponse(DIST / "index.html")
+            return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-cache"})  # always pick up a new build
         return HTMLResponse(NOT_BUILT, status_code=200)
 
     return app

@@ -10,6 +10,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def load_dotenv(path: Path = ROOT / ".env") -> None:
+    """Read a local .env (KEY=value lines) without overriding real environment variables."""
+    if not path.exists() or os.environ.get("JODI_NO_DOTENV"):
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() and not key.lstrip().startswith("#"):
+            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
 def _env(name: str, default: str = "") -> str:
     return os.environ.get(name, "").strip() or default
 

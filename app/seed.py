@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from datetime import timedelta
 from math import asin, cos, radians, sin, sqrt
 
@@ -45,14 +47,20 @@ def nearest_facility(lat: float | None, lng: float | None, need: str = "emergenc
     return {**best, "distance_km": km(lat, lng, best["lat"], best["lng"])}
 
 
+def demo_phone(name: str, fallback: str) -> str:
+    """Real handsets for a live demo call can be set with DEMO_MOTHER_PHONE etc.; otherwise fake numbers."""
+    return os.environ.get(name, "").strip() or fallback
+
+
 def seed(store: Store) -> None:
     t = now()
-    store.insert("ashas", {"id": "a_001", "name": "Sunita", "phone": "+919800000009", "village": "Jayanagar ward"})
+    store.insert("ashas", {"id": "a_001", "name": os.environ.get("DEMO_ASHA_NAME", "").strip() or "Sunita",
+                           "phone": demo_phone("DEMO_ASHA_PHONE", "+919800000009"), "village": "Jayanagar ward"})
     store.insert("ashas", {"id": "a_002", "name": "Roopa", "phone": "+919800000019", "village": "Shivajinagar ward"})
 
     mothers = [
-        {"id": "m_001", "name": "Lakshmi", "phone": "+919800000001", "language": "kn", "days": 4, "type": "c_section",
-         "complications": ["high_bp_in_pregnancy"], "family": [{"name": "Ravi", "relation": "husband", "phone": "+919800000002", "decision_maker": True}],
+        {"id": "m_001", "name": "Lakshmi", "phone": demo_phone("DEMO_MOTHER_PHONE", "+919800000001"), "language": "kn", "days": 4, "type": "c_section",
+         "complications": ["high_bp_in_pregnancy"], "family": [{"name": "Ravi", "relation": "husband", "phone": demo_phone("DEMO_HUSBAND_PHONE", "+919800000002"), "decision_maker": True}],
          "asha": "a_001", "weight": 2600, "gest": 38, "lat": 12.93, "lng": 77.58},
         {"id": "m_002", "name": "Kavya", "phone": "+919800000003", "language": "hi", "days": 9, "type": "normal",
          "complications": [], "family": [{"name": "Mahesh", "relation": "husband", "phone": "+919800000004", "decision_maker": True}],
@@ -80,6 +88,6 @@ def seed(store: Store) -> None:
 
     # Kavya's day-8 visit: ASHA measured normal values (so the demo starts with history)
     store.add_entry("m_002", subject="mother", kind="vital", code="bp_systolic", numeric_value=124,
-                    value="BP 124/80", source="asha_measured", source_phone="+919800000009", at=t - timedelta(days=1))  # fmt: skip
+                    value="BP 124/80", source="asha_measured", source_phone=demo_phone("DEMO_ASHA_PHONE", "+919800000009"), at=t - timedelta(days=1))  # fmt: skip
     store.add_entry("m_002", subject="baby", kind="vital", code="weight_grams", numeric_value=3150,
-                    value="Weight 3150 g", source="asha_measured", source_phone="+919800000009", at=t - timedelta(days=1))  # fmt: skip
+                    value="Weight 3150 g", source="asha_measured", source_phone=demo_phone("DEMO_ASHA_PHONE", "+919800000009"), at=t - timedelta(days=1))  # fmt: skip

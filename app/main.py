@@ -13,10 +13,11 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import api, tickets, voice_api
-from app.config import ROOT, get_settings
+from app.config import ROOT, get_settings, load_dotenv
 from app.seed import seed
 from app.store import get_store
 
+load_dotenv()
 WEB = ROOT / "web"
 log = logging.getLogger("jodi")
 

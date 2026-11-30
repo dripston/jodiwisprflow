@@ -16,6 +16,10 @@ services:
       SARVAM_FROM_NUMBER: ${SARVAM_FROM_NUMBER:-}
       TOOL_SHARED_SECRET: ${TOOL_SHARED_SECRET:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      DEMO_MOTHER_PHONE: ${DEMO_MOTHER_PHONE:-}
+      DEMO_HUSBAND_PHONE: ${DEMO_HUSBAND_PHONE:-}
+      DEMO_ASHA_PHONE: ${DEMO_ASHA_PHONE:-}
+      DEMO_ASHA_NAME: ${DEMO_ASHA_NAME:-}
       DATABASE_PATH: /srv/data/jodi.db
     volumes:
       - jodi-data:/srv/data

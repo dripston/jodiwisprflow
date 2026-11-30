@@ -1,5 +1,7 @@
 # Jodi: a voice companion that calls new mothers, and won't let a danger sign be brushed off
 
+[![docker compose, no keys](https://github.com/dripston/jodiwisprflow/actions/workflows/docker.yml/badge.svg)](https://github.com/dripston/jodiwisprflow/actions/workflows/docker.yml)
+
 Most maternal deaths in India happen in the six weeks after delivery, many at home, after discharge.
 The warning signs (heavy bleeding, fits, a severe headache, a baby who stops feeding) are often noticed,
 then called "normal" by someone in the house. ASHA workers have 40 or more mothers each and no way to tell
@@ -17,7 +19,8 @@ The ASHA sees a priority list, not a spreadsheet.
 docker compose up --build
 ```
 
-Open **http://localhost:8000**. One container builds the React dashboard and serves it with the API and the
+Open **http://localhost:8000**. Every push is checked by GitHub Actions: it runs `docker compose up --build` with no `.env`
+and confirms the app, the API and the "key not set" message. One container builds the React dashboard and serves it with the API and the
 voice tools on port 8000. Three demo mothers are seeded, and everything works offline:
 
 - Fact extraction uses a built-in multilingual phrase matcher (English, Hinglish, romanised Kannada,

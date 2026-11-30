@@ -42,5 +42,5 @@ def test_scripts_fall_back_to_english_and_pick_by_rule():
 
 def test_phone_forms_all_match():
     from app.store import normalise_phone
-    for raw in ["7019142715", "07019142715", "+917019142715", "917019142715", "0091 70191 42715", "+91-70191-42715"]:
-        assert normalise_phone(raw) == "+917019142715", raw
+    for raw in ["9876543210", "09876543210", "+919876543210", "919876543210", "0091 98765 43210", "+91-98765-43210"]:
+        assert normalise_phone(raw) == "+919876543210", raw

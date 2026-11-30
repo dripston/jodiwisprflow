@@ -1,0 +1,39 @@
+name: docker compose, no keys
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start with no .env (no secret keys)
+        run: docker compose up --build -d
+      - name: Wait for the app on port 8000
+        run: |
+          for i in $(seq 1 60); do curl -fs http://localhost:8000/health && exit 0; sleep 2; done
+          docker compose logs; exit 1
+      - name: Main screen and API answer without keys
+        run: |
+          curl -fs http://localhost:8000/ | grep -qi "<!doctype html"
+          curl -fs http://localhost:8000/app | grep -qi "<!doctype html"
+          curl -fs http://localhost:8000/api/status | tee status.json
+          grep -q '"calls_ready":false' status.json
+          curl -fs http://localhost:8000/api/mothers | grep -q '"name"'
+          code=$(curl -s -o call.json -w "%{http_code}" -X POST http://localhost:8000/api/calls -H 'Content-Type: application/json' -d '{"mother_id":"m_001","purpose":"checkin"}')
+          cat call.json; test "$code" = 503; grep -q "key not set" call.json
+      - name: Logs
+        if: always()
+        run: docker compose logs
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m pytest

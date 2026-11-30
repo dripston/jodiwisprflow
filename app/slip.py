@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from typing import Any
 
 from app.config import get_settings
@@ -92,13 +93,31 @@ def submit(filename: str, content: bytes, content_type: str) -> dict[str, Any]:
             job.update(status="done", fields=_empty(f"Could not read the slip: {type(exc).__name__}"))
     with _lock:
         JOBS[job["job_id"]] = job
-    return poll(job["job_id"])
+    if job["status"] == "pending":  # watch Sarvam ourselves so the result is ready the moment it lands
+        threading.Thread(target=_watch, args=(job["job_id"],), daemon=True).start()
+    return public(job)
+
+
+def _watch(job_id: str) -> None:
+    while JOBS.get(job_id, {}).get("status") == "pending":
+        _check(job_id)
+        time.sleep(0.7)
+
+
+def public(job: dict[str, Any]) -> dict[str, Any]:
+    return {"job_id": job["job_id"], "fields": job["fields"], "status": job["status"]}
 
 
 def poll(job_id: str) -> dict[str, Any]:
+    """The page asks every second; the watcher thread does the Sarvam calls, so this only reads."""
     job = JOBS.get(job_id)
     if not job:
         return {"job_id": job_id, "fields": None, "status": "done"}
+    return public(job)
+
+
+def _check(job_id: str) -> None:
+    job = JOBS[job_id]
     if job["status"] == "pending":
         try:
             client = _client()
@@ -113,4 +132,3 @@ def poll(job_id: str) -> dict[str, Any]:
             log.warning("document ai poll failed: %s", exc)
         if job["status"] == "pending" and (now() - parse_iso(job["created_at"])).total_seconds() > 120:
             job.update(status="done", fields=_empty("Reading the slip timed out"))
-    return {"job_id": job["job_id"], "fields": job["fields"], "status": job["status"]}

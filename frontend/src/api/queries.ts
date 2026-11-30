@@ -72,7 +72,7 @@ export const usePhotoJob = (jobId: string | null) =>
     queryKey: queryKeys.photoJob(jobId ?? 'none'),
     queryFn: () => api.getPhotoJob(jobId ?? ''),
     enabled: jobId !== null,
-    refetchInterval: (q) => (q.state.data?.status === 'done' ? false : 1500),
+    refetchInterval: (q) => (q.state.data?.status === 'done' ? false : 1000),
   });
 
 export const useRecentCalls = () =>

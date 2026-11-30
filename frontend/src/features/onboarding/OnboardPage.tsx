@@ -1,5 +1,5 @@
 import { CircleCheck, FileSearch, PhoneCall } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyState } from '@/components/data/EmptyState';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -52,7 +52,7 @@ export function OnboardPage() {
               <EmptyState icon={FileSearch} title="Nothing read yet" description="Upload a slip and the details appear here for checking." />
             ) : flow.stage === 'reading' || !flow.fields ? (
               <div className="space-y-4 p-5" aria-busy="true" aria-label="Reading the slip">
-                <p className="text-small text-text-muted">Reading the slip…</p>
+                <ReadingNote />
                 {Array.from({ length: 6 }, (_, i) => (
                   <Skeleton key={i} className="h-10" />
                 ))}
@@ -64,7 +64,7 @@ export function OnboardPage() {
         </Card>
       </div>
 
-      {flow.stage !== 'idle' && flow.stage !== 'reading' ? (
+      {flow.stage !== 'idle' ? (
         <Card className="mt-6">
           <CardHeader
             title={afterRecord && flow.mother ? `${flow.mother.name}'s health record` : 'Her details'}
@@ -106,5 +106,19 @@ export function OnboardPage() {
         </Card>
       ) : null}
     </>
+  );
+}
+
+/** While Sarvam reads the slip: say what is happening and how long it has taken, so the wait never looks stuck. */
+function ReadingNote() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setSeconds((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <p className="text-small text-text-muted">
+      Sarvam is reading the slip… {seconds}s <span className="text-text-subtle">(usually 10–20s). Fill in her details below meanwhile.</span>
+    </p>
   );
 }

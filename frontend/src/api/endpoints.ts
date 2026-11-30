@@ -49,6 +49,23 @@ function query(params: Record<string, string | number | boolean | undefined>): s
 
 const id = encodeURIComponent;
 
+/** Phone photos are 3-5 MB; a slip reads fine at ~1600px. Smaller upload = faster on rural 4G and at Sarvam. */
+async function shrinkPhoto(file: File, maxSide = 1600): Promise<File> {
+  if (!file.type.startsWith('image/') || file.size < 400_000) return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    return blob && blob.size < file.size ? new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
+  } catch {
+    return file; // unreadable in the browser (e.g. HEIC): send as-is
+  }
+}
+
 export const api = {
   getMothers: (filters: MotherFilters = {}) =>
     request(z.array(MotherSchema), 'GET', `/api/mothers${query({ ...filters })}`),
@@ -70,9 +87,9 @@ export const api = {
   getAshas: () => request(z.array(AshaSchema), 'GET', '/api/ashas'),
   getAshaList: (ashaId: string) =>
     request(z.array(AshaListItemSchema), 'GET', `/api/asha/${id(ashaId)}/list`),
-  uploadPhoto: (file: File, phone: string) => {
+  uploadPhoto: async (file: File, phone: string) => {
     const form = new FormData();
-    form.append('file', file);
+    form.append('file', await shrinkPhoto(file));
     form.append('phone', phone);
     return request(OnboardingJobSchema, 'POST', '/api/onboarding/photo', form);
   },

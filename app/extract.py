@@ -66,7 +66,7 @@ PHRASES: list[tuple[str, str | None, str]] = [
     (r"soaked (with)?in (an|one) hour|pad (full|soaked) in (an|one) hour|ghante (mein|alli).{0,25}(geela|bhar|odde)|एक घंटे में.{0,20}(भीग|भर)|ಗಂಟೆ(ಯಲ್ಲಿ|ಲ್ಲಿ| ಒಳಗೆ).{0,25}(ತುಂಬಿ|ಫುಲ್|ನೆನೆ)|ಪ್ಯಾಡ್.{0,20}ಗಂಟೆ.{0,15}(ತುಂಬಿ|ಫುಲ್)|gante(alli|yalli| olage).{0,25}(full|tumbi)", "mother", "pad_soaked_within_hour"),
     (r"\bclots?\b|gadde|थक्के", "mother", "clots_large"),
     (r"heavy bleeding|bleeding (a lot|heavily)|lot of blood|bahut khoon|zyada khoon|बहुत खून|ज़्यादा खून|ತುಂಬಾ ರಕ್ತ|rakta jaasti|(ತುಂಬಾ|ಜಾಸ್ತಿ|ಹೆಚ್ಚು) ಬ್ಲೀಡಿಂಗ್|ಬ್ಲೀಡಿಂಗ್ (ತುಂಬಾ|ಜಾಸ್ತಿ|ಹೆಚ್ಚು)|ರಕ್ತ (ತುಂಬಾ|ಜಾಸ್ತಿ) ಹೋಗ|ರಕ್ತಸ್ರಾವ|(tumba|jaasti|jasti) bleeding|bleeding (tumba|jaasti|jasti)|rakta tumba|tumba rakta", "mother", "bleeding_heavy"),
-    (r"(severe|bad|terrible|very bad) headache|head (is )?(very )?heavy|tale bhaara|tale tumba novu|tale novu (tumba|jaasti|jasti|hechchu)|(tumba|jaasti|jasti) tale novu|sar (mein )?bahut dard|sir (mein )?bahut dard|सिर में (बहुत|तेज़) दर्द|सिर भारी|ತಲೆ ತುಂಬಾ ನೋವು|(ತುಂಬಾ|ಜಾಸ್ತಿ) ತಲೆ ?ನೋವು|ತಲೆ ?ನೋವು (ತುಂಬಾ|ಜಾಸ್ತಿ)|tumba talenovu|talenovu (tumba|jaasti)|ತಲೆ ನೋವು (ಜಾಸ್ತಿ|ತುಂಬಾ)|ತಲೆ ಭಾರ", "mother", "headache_severe"),
+    (r"(severe|bad|terrible|very bad) headache|head (is )?(very )?heavy|tale bhaara|tale tumba novu|tale novu (tumba|jaasti|jasti|hechchu)|(tumba|jaasti|jasti) tale novu|sar (mein )?bahut dard|sir (mein )?bahut dard|सिर में (बहुत|तेज़) दर्द|सिर भारी|ತಲೆ ತುಂಬಾ ನೋವು|(ತುಂಬಾ|ಜಾಸ್ತಿ) ತಲೆ ?ನೋವು|ತಲೆ ?ನೋವು.{0,40}(ತಡೆಯೋಕೆ|ತಡೆಯಲು|ತಡ್ಕೊಳ್ಳೋಕೆ|ಸಹಿಸೋಕೆ|ಸಹಿಸಲು) ಆಗ(್ತಾ ಇಲ್ಲ|್ತಿಲ್ಲ|ುತ್ತಿಲ್ಲ|ುತ್ತಾ ಇಲ್ಲ)|ತಲೆ ?ನೋವು (ತುಂಬಾ|ಜಾಸ್ತಿ)|tumba talenovu|talenovu (tumba|jaasti)|ತಲೆ ನೋವು (ಜಾಸ್ತಿ|ತುಂಬಾ)|ತಲೆ ಭಾರ", "mother", "headache_severe"),
     (r"blurr(ed|y) vision|can'?t see (clearly|properly)|lights? (blinking|flashing)|aankhon ke aage (andhera|chamak)|kannu manju|धुंधला|आँखों के आगे अंधेरा|ಕಣ್ಣು ಮಂಜು", "mother", "vision_blurred"),
     (r"(face|hands?) (is |are )?swollen|swelling (of|in) (the |her |my )?(face|hands)|chehra sooj|mukha bandide|चेहरा सूज|ಮುಖ ಊದಿ", "mother", "swelling_face_hands"),
     (r"\bfever\b|bukhar|jvara|jwara|बुखार|ज्वर|ಜ್ವರ", None, "fever|feels_hot"),
@@ -275,7 +275,7 @@ def llm_extract(transcript: str, timeout: float = 7.0) -> Extraction:
     return out
 
 
-LLM_BUDGET_S = 4.0  # the voice agent gives a tool 10 s in total; translation and rules need the rest
+LLM_BUDGET_S = 6.5  # the voice agent gives a tool 10 s in total; the tunnel and rules need the rest
 _llm_pool = ThreadPoolExecutor(max_workers=4)
 
 

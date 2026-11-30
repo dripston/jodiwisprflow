@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import re
 from typing import Any
 
@@ -17,12 +18,15 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from app import scripts
 from app.calls import pending_purpose
 from app.translate import localise
+from app.extract import caller_words
 from app.config import get_settings
 from app.extract import lexicon_extract
 from app.pipeline import describe, run_checkin, summary_text
 from app.seed import nearest_facility
 from app.store import Store, day_since, get_store, iso, new_id, normalise_phone
 
+log = logging.getLogger("jodi.voice")
+_LIVE_SEEN: dict[str, str] = {}  # interaction id -> last answer already shown on the timeline
 router = APIRouter(tags=["voice"])
 
 
@@ -160,8 +164,22 @@ def assess_risk(body: TranscriptIn) -> dict[str, Any]:
         return {"level": "green", "rule_ids": [], "say_verbatim": None, "transfer_to": None, "ticket_id": None,
                 "clarify_question": localise("Which mother are you calling about? Please tell me her phone number.", body.language)}  # fmt: skip
     source = "family_reported" if role == "family" else "mother_reported"
+    log.info("assess-risk %s: %s", body.interaction_id, body.transcript[:400].replace(chr(10), " | "))
     r = run_checkin(store, m, body.transcript, source=source, source_phone=phone,
                     interaction_id=body.interaction_id, language=body.language)  # fmt: skip
+    log.info("assess-risk %s: %s via %s -> %s", body.interaction_id, [f["code"] for f in r["facts"]], r["engine"], r["level"])
+    said = [ln.strip() for ln in caller_words(body.transcript).splitlines() if ln.strip()]
+    latest = said[-1][:160] if said else ""
+    if latest and not r["saved_entry_ids"] and _LIVE_SEEN.get(body.interaction_id) != latest:
+        # nothing clinical in this answer: still show it on her timeline so the call is visible live
+        _LIVE_SEEN[body.interaction_id] = latest
+        store.add_entry(m["id"], subject="mother", kind="call", source=source, source_phone=phone,
+                        interaction_id=body.interaction_id, quote=latest,
+                        value=f"On the call: no danger sign heard ({r['level']})")  # fmt: skip
+    if body.interaction_id:  # the dashboard's call view shows what has been said so far
+        store.db.execute("UPDATE calls SET transcript = ? WHERE interaction_id = ? AND status != 'done'",
+                         (body.transcript[:20000], body.interaction_id))
+        store.db.commit()
     say = r["say_verbatim"]
     if r["dismissal_reply"]:
         say = f"{say} {r['dismissal_reply']}" if say else r["dismissal_reply"]
@@ -268,9 +286,13 @@ def _find_facility(body: FacilityIn) -> dict[str, Any]:
 
 def finish_call(store: Store, phone: str, interaction_id: str, transcript: str, answered: bool) -> dict[str, Any]:
     """End of a call: idempotent per interaction id."""
-    done = store.one("SELECT * FROM calls WHERE interaction_id = ? AND status = 'done'", interaction_id) if interaction_id else None
+    # Idempotent, but the agent's on-end hook (no transcript) often lands before Sarvam's webhook (with it):
+    # only a finish that carried a transcript counts as done.
+    done = store.one("SELECT * FROM calls WHERE interaction_id = ? AND status = 'done' AND transcript != ''", interaction_id) if interaction_id else None
     if done:
         return {"ok": True, "duplicate": True}
+    if not transcript.strip() and answered:
+        return {"ok": True, "waiting_for_transcript": True}
     role, m, _ = identify(store, phone)
     level = None
     if m and not answered:

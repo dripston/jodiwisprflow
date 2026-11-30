@@ -23,6 +23,7 @@ NOT_BUILT = (
     "<h1>Jodi API is running</h1><p>The dashboard is not built yet. Run <code>docker compose up --build</code>, "
     "or <code>cd frontend && npm ci && npm run build</code>. API docs: <a href=/docs>/docs</a></p>"
 )
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 log = logging.getLogger("jodi")
 
 

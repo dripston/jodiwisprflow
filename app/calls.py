@@ -18,7 +18,7 @@ log = logging.getLogger("jodi.calls")
 LANGUAGE_NAMES = {"kn": "Kannada", "hi": "Hindi", "en": "English"}
 
 
-def _body(phone: str, variables: dict[str, str]) -> dict[str, Any]:
+def _body(phone: str, variables: dict[str, str], mother_id: str) -> dict[str, Any]:
     s = get_settings()
     body: dict[str, Any] = {
         "app_config": {
@@ -33,7 +33,7 @@ def _body(phone: str, variables: dict[str, str]) -> dict[str, Any]:
     if s.public_base_url:
         body["webhook_config"] = {
             "url": f"{s.public_base_url.rstrip('/')}/hooks/sarvam-webhook",
-            "metadata": {"token": s.tool_shared_secret, "mother_id": variables.get("mother_id", "")},
+            "metadata": {"token": s.tool_shared_secret, "mother_id": mother_id, "call_purpose": variables["call_purpose"]},
         }
     return body
 
@@ -41,15 +41,12 @@ def _body(phone: str, variables: dict[str, str]) -> dict[str, Any]:
 def place_call(store: Store, phone: str, purpose: str, mother: dict[str, Any] | None,
                extra: dict[str, str] | None = None) -> dict[str, Any]:  # fmt: skip
     s = get_settings()
-    variables = {
-        "call_purpose": purpose,
-        "callee_phone": phone,
-        "mother_id": (mother or {}).get("id", ""),
-        "mother_name": (mother or {}).get("name", ""),
-        "language": (mother or {}).get("language", "en"),
-        **(extra or {}),
-    }
-    record = {"id": new_id("c"), "mother_id": variables["mother_id"], "phone": phone, "direction": "outbound",
+    # Only variables the Sarvam agent declares: unknown agent_variables are rejected with HTTP 422.
+    # Everything else about the mother is fetched by the agent's on-start hook.
+    variables = {"call_direction": "outbound", "call_purpose": purpose,
+                 "language": (mother or {}).get("language", "en"), **(extra or {})}  # fmt: skip
+    mother_id = (mother or {}).get("id", "")
+    record = {"id": new_id("c"), "mother_id": mother_id, "phone": phone, "direction": "outbound",
               "purpose": purpose, "interaction_id": "", "transcript": "", "created_at": iso()}  # fmt: skip
 
     if s.calls_missing:
@@ -60,11 +57,12 @@ def place_call(store: Store, phone: str, purpose: str, mother: dict[str, Any] | 
     url = s.sarvam_outbound_url.format(org_id=s.sarvam_org_id, workspace_id=s.sarvam_workspace_id, agent_id=s.sarvam_agent_id)
     headers = {"X-API-Key": s.sarvam_agents_api_key, "Content-Type": "application/json"}
     try:
-        resp = httpx.post(url, json=_body(phone, variables), headers=headers, timeout=10)
+        resp = httpx.post(url, json=_body(phone, variables, mother_id), headers=headers, timeout=10)
         resp.raise_for_status()
         attempt = str((resp.json() if resp.content else {}).get("attempt_id") or record["id"])
     except httpx.HTTPStatusError as exc:
-        reason = f"Sarvam refused the call: HTTP {exc.response.status_code}"
+        reason = f"Sarvam refused the call: HTTP {exc.response.status_code} {exc.response.text[:200]}"
+        log.warning("outbound call refused: %s", reason)
         store.insert("calls", {**record, "status": "failed", "note": reason})
         return {"placed": False, "call_id": record["id"], "reason": reason}
     except httpx.HTTPError as exc:

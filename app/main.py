@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app import api, tickets, voice_api
@@ -18,7 +18,11 @@ from app.seed import seed
 from app.store import get_store
 
 load_dotenv()
-WEB = ROOT / "web"
+DIST = ROOT / "frontend" / "dist"
+NOT_BUILT = (
+    "<h1>Jodi API is running</h1><p>The dashboard is not built yet. Run <code>docker compose up --build</code>, "
+    "or <code>cd frontend && npm ci && npm run build</code>. API docs: <a href=/docs>/docs</a></p>"
+)
 log = logging.getLogger("jodi")
 
 
@@ -64,11 +68,21 @@ def create_app() -> FastAPI:
     app.include_router(api.router)
     app.include_router(voice_api.router)
 
-    @app.get("/", include_in_schema=False)
-    def index() -> FileResponse:
-        return FileResponse(WEB / "index.html")
+    if (DIST / "index.html").exists():
+        app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
 
-    app.mount("/web", StaticFiles(directory=WEB), name="web")
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str) -> Response:
+        """The React dashboard (frontend/dist): real files as-is, every other path gets index.html."""
+        if path.startswith(("api/", "hooks/", "tools/")):
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        file = (DIST / path).resolve()
+        if path and file.is_file() and DIST.resolve() in file.parents:
+            return FileResponse(file)
+        if (DIST / "index.html").exists():
+            return FileResponse(DIST / "index.html")
+        return HTMLResponse(NOT_BUILT, status_code=200)
+
     return app
 
 

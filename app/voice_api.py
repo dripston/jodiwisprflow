@@ -245,7 +245,7 @@ def confirm_update(body: ConfirmIn) -> dict[str, Any]:
     payload = p["payload"]
     if payload["kind"] == "consent":
         store.update("mothers", p["mother_id"], consent_at=iso())
-        e = store.add_entry(p["mother_id"], subject="mother", kind="onboarding", source="mother_reported", value="Consent given on the call")
+        e = store.add_entry(p["mother_id"], subject="mother", kind="note", source="mother_reported", value="Spoken consent given on the call")
         return {"saved": True, "entry_ids": [e["id"]], "say": "Thank you. Saved."}
     if payload["kind"] == "onboarding":
         from app.api import register_mother

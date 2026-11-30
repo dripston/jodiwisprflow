@@ -21,32 +21,55 @@ def client(monkeypatch):
     config.reset_settings()
 
 
-def test_home_and_status_work_without_keys(client):
-    assert client.get("/").status_code == 200
+def test_status_works_without_keys(client):
     st = client.get("/api/status").json()
     assert st["extraction"] == "offline lexicon" and not st["calls_ready"]
+    assert client.get("/health").json()["ok"]
 
 
 def test_priority_list_puts_red_first(client):
     client.post("/api/mothers/m_003/checkin", json={"transcript": "The baby is not drinking milk", "language": "en"})
     first = client.get("/api/mothers").json()[0]
-    assert first["id"] == "m_003" and first["level"] == "red"
+    assert first["id"] == "m_003" and first["baby"]["status"] == "red"
 
 
 def test_register_and_call_without_keys(client):
-    r = client.post("/api/mothers", json={"name": "Asha", "phone": "9876500000", "call_now": True,
-                                          "family": [{"name": "Raju", "phone": "9876500001"}]})
-    assert r.status_code == 201
-    assert r.json()["call"]["placed"] is False and "key not set" in r.json()["call"]["reason"]
+    r = client.post("/api/onboarding/register", json={"name": "Asha", "phone": "9876500000", "language": "kn",
+                                                       "family": [{"name": "Raju", "relation": "husband", "phone": "9876500001", "decision_maker": True}]})
+    assert r.status_code == 200 and r.json()["mother"]["name"] == "Asha"
+    call = client.post("/api/calls", json={"mother_id": r.json()["mother"]["id"], "purpose": "checkin"})
+    assert call.status_code == 503 and "key not set" in call.json()["detail"]
 
 
 def test_ticket_flow_over_http(client):
     t = client.post("/api/mothers/m_001/checkin", json={"transcript": "fits since morning"}).json()["ticket"]
     assert client.post(f"/api/tickets/{t['id']}/close", json={"by": "asha"}).status_code == 409
     assert client.post(f"/api/tickets/{t['id']}/ack", json={"by": "family"}).json()["state"] == "acknowledged"
-    assert client.post(f"/api/tickets/{t['id']}/reached", json={"by": "asha"}).json()["state"] == "reached"
-    detail = client.get("/api/mothers/m_001").json()
-    assert detail["chain"]["valid"]
+    r = client.post(f"/api/tickets/{t['id']}/reached", json={"by": "asha"}).json()
+    assert r["state"] == "reached" and isinstance(r["assigned_to"], list) and r["dismissed_by_family"] is False
+    assert client.get("/api/mothers/m_001/audit").json()["valid"]
+
+
+def test_dashboard_pages_have_data(client):
+    client.post("/api/demo/inject", json={"mother_id": "m_002", "caller_phone": "+919800000009", "transcript": "BP is 150 over 100"})
+    assert client.get("/api/mothers/m_002/vitals").json()["bp"]
+    assert client.get("/api/mothers/m_002/timeline").json()[0]["subject_id"]
+    assert client.get("/api/mothers/m_002/planned-calls").json()
+    assert client.get("/api/mothers/m_002/facilities").json()["options"]
+    assert client.get("/api/asha/a_001/list").json()[0]["priority"] >= 0
+    st = client.get("/api/stats").json()
+    assert st["mothers_enrolled"] == 3 and "red" in st["open_alerts"]
+    assert client.get("/api/stats/status-by-day").json()
+
+
+def test_share_link_needs_the_code(client):
+    s = client.post("/api/mothers/m_001/share", json={"by": "asha"}).json()
+    token = s["url"].rsplit("/", 1)[1]
+    assert client.post(f"/api/share/{token}/verify", json={"code": "000000x"}).status_code == 401
+    from app.api import SHARES
+    session = client.post(f"/api/share/{token}/verify", json={"code": SHARES[token]["code"]}).json()["session"]
+    rec = client.get(f"/api/share/{token}/record", headers={"X-Share-Session": session}).json()
+    assert rec["mother"]["name"] == "Lakshmi" and rec["record_verified"]
 
 
 def test_voice_tools_need_the_secret(client):
@@ -80,7 +103,7 @@ def test_asha_update_needs_readback_then_saves(client):
     assert "150" in p["readback_text"] and p["pending_id"]
     c = client.post("/tools/confirm-update", headers=AUTH, json={"pending_id": p["pending_id"], "confirmed": True}).json()
     assert c["saved"]
-    entries = client.get("/api/mothers/m_002").json()["entries"]
+    entries = client.get("/api/mothers/m_002/timeline").json()
     assert any(e["source"] == "asha_measured" and e["code"] == "bp_systolic" for e in entries)
 
 

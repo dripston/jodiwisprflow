@@ -16,6 +16,8 @@ import re
 from dataclasses import dataclass, field
 
 import httpx
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 
 from app.config import get_settings
 from app.rules import Fact
@@ -64,7 +66,7 @@ PHRASES: list[tuple[str, str | None, str]] = [
     (r"soaked (with)?in (an|one) hour|pad (full|soaked) in (an|one) hour|ghante (mein|alli).{0,25}(geela|bhar|odde)|एक घंटे में.{0,20}(भीग|भर)", "mother", "pad_soaked_within_hour"),
     (r"\bclots?\b|gadde|थक्के", "mother", "clots_large"),
     (r"heavy bleeding|bleeding (a lot|heavily)|lot of blood|bahut khoon|zyada khoon|बहुत खून|ज़्यादा खून|ತುಂಬಾ ರಕ್ತ|rakta jaasti", "mother", "bleeding_heavy"),
-    (r"(severe|bad|terrible|very bad) headache|head (is )?(very )?heavy|tale bhaara|tale tumba novu|sar (mein )?bahut dard|sir (mein )?bahut dard|सिर में (बहुत|तेज़) दर्द|सिर भारी|ತಲೆ ತುಂಬಾ ನೋವು|ತಲೆ ಭಾರ", "mother", "headache_severe"),
+    (r"(severe|bad|terrible|very bad) headache|head (is )?(very )?heavy|tale bhaara|tale tumba novu|tale novu (tumba|jaasti|jasti|hechchu)|(tumba|jaasti|jasti) tale novu|sar (mein )?bahut dard|sir (mein )?bahut dard|सिर में (बहुत|तेज़) दर्द|सिर भारी|ತಲೆ ತುಂಬಾ ನೋವು|ತಲೆ ನೋವು (ಜಾಸ್ತಿ|ತುಂಬಾ)|ತಲೆ ಭಾರ", "mother", "headache_severe"),
     (r"blurr(ed|y) vision|can'?t see (clearly|properly)|lights? (blinking|flashing)|aankhon ke aage (andhera|chamak)|kannu manju|धुंधला|आँखों के आगे अंधेरा|ಕಣ್ಣು ಮಂಜು", "mother", "vision_blurred"),
     (r"(face|hands?) (is |are )?swollen|swelling (of|in) (the |her |my )?(face|hands)|chehra sooj|mukha bandide|चेहरा सूज|ಮುಖ ಊದಿ", "mother", "swelling_face_hands"),
     (r"\bfever\b|bukhar|jvara|jwara|बुखार|ज्वर|ಜ್ವರ", None, "fever|feels_hot"),
@@ -273,15 +275,26 @@ def llm_extract(transcript: str, timeout: float = 7.0) -> Extraction:
     return out
 
 
+LLM_BUDGET_S = 4.0  # the voice agent gives a tool 10 s in total; translation and rules need the rest
+_llm_pool = ThreadPoolExecutor(max_workers=4)
+
+
 def extract(transcript: str) -> Extraction:
     lexicon = lexicon_extract(transcript)
     if not get_settings().llm_ready:
         return lexicon
     try:
-        result = llm_extract(transcript)
+        result = _llm_pool.submit(llm_extract, transcript, LLM_BUDGET_S).result(timeout=LLM_BUDGET_S)
+    except FutureTimeout:
+        log.warning("sarvam extraction over %.0fs, using lexicon", LLM_BUDGET_S)
+        return lexicon
     except Exception as exc:  # network, quota, schema: the offline path still answers
         log.warning("sarvam extraction failed, using lexicon: %s", type(exc).__name__)
         return lexicon
+    # Union, never "LLM only": a danger sign either reader heard must reach the rules. The LLM wins where
+    # both heard the same symptom (it handles negation and numbers in messy speech better).
+    heard = {(f.subject, f.code) for f in result.facts}
+    result.facts += [f for f in lexicon.facts if (f.subject, f.code) not in heard]
     result.safety_hit, result.safety_subject = lexicon.safety_hit, lexicon.safety_subject
     result.dismissal = result.dismissal or lexicon.dismissal
     return result

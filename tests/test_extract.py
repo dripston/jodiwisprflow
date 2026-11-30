@@ -59,3 +59,17 @@ def test_agent_lines_are_ignored():
 def test_json_turns_use_english_text():
     t = '[{"role":"agent","en_text":"Any fever?"},{"role":"user","en_text":"Yes, fever since night"}]'
     assert ("mother", "fever", True) in codes(t)
+
+
+def test_kannada_bad_headache_and_blur_is_red_pair():
+    from app.extract import lexicon_extract
+    codes = {f.code for f in lexicon_extract("tale novu jaasti ide, kannu manju aagide").facts}
+    assert {"headache_severe", "vision_blurred"} <= codes
+
+
+def test_llm_missing_a_sign_does_not_hide_it(monkeypatch):
+    from app import extract as ex
+    monkeypatch.setattr(ex, "get_settings", lambda: type("S", (), {"llm_ready": True})())
+    monkeypatch.setattr(ex, "llm_extract", lambda t, timeout=4.0: ex.Extraction(facts=[], engine="sarvam-105b"))
+    codes = {f.code for f in ex.extract("bahut khoon aa raha hai, ek ghante mein pad bhar gaya").facts}
+    assert "bleeding_heavy" in codes

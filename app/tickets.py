@@ -4,10 +4,13 @@ AND a follow-up check is not red. "She's fine" never closes it."""
 
 from __future__ import annotations
 
+import threading
+
 from datetime import datetime, timedelta
 from typing import Any
 
 from app import calls
+from app.config import get_settings
 from app.rules import rank, worst
 from app.store import Store, iso, new_id, now, parse_iso
 
@@ -72,8 +75,12 @@ def notify(store: Store, ticket: dict[str, Any], mother: dict[str, Any], at: dat
     asha = store.asha(mother.get("asha_id"))
     told: list[str] = []
     if dm and ticket["level"] == "red":
-        result = calls.place_call(store, dm["phone"], "family_alert", mother)
-        told.append(f"{dm['name']} ({dm['relation']}): " + ("alert call placed" if result["placed"] else result["reason"]))
+        if get_settings().calls_missing:  # nothing to dial: say exactly which key is missing
+            result = calls.place_call(store, dm["phone"], "family_alert", mother)
+            told.append(f"{dm['name']} ({dm['relation']}): {result['reason']}")
+        else:  # dial in the background: this often runs inside a live voice tool call with a 10 s limit
+            threading.Thread(target=calls.place_call, args=(store, dm["phone"], "family_alert", mother), daemon=True).start()
+            told.append(f"{dm['name']} ({dm['relation']}): alert call being placed")
     elif dm:
         told.append(f"{dm['name']} ({dm['relation']}): told on the next call")
     if asha:

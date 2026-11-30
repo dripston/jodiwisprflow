@@ -94,3 +94,15 @@ def test_amber_raised_to_red_alerts_family(store):
 def test_kannada_cant_breathe_is_red(store):
     r = run_checkin(store, store.mother("m_002"), "ನನಗೆ ಉಸಿರಾಡೋಕೆ ಆಗ್ತಾ ಇಲ್ಲ", language="kn")
     assert r["level"] == "red"
+
+
+def test_new_red_on_unacknowledged_red_rings_family_again_after_5_min(store):
+    m = store.mother("m_001")
+    run_checkin(store, m, "She had fits", language="en")
+    calls = lambda: store.all("SELECT * FROM calls WHERE purpose = 'family_alert'")  # noqa: E731
+    assert len(calls()) == 1
+    run_checkin(store, store.mother("m_001"), "Heavy bleeding and I feel dizzy", language="en")
+    assert len(calls()) == 1  # within 5 minutes: not again
+    store.db.execute("UPDATE calls SET created_at = '2000-01-01T00:00:00Z' WHERE purpose = 'family_alert'")
+    run_checkin(store, store.mother("m_001"), "Heavy bleeding and I feel dizzy again", language="en")
+    assert len(calls()) == 2

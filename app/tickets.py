@@ -53,6 +53,12 @@ def raise_ticket(store: Store, mother: dict[str, Any], level: str, subjects: lis
                             "Family said it is normal. Escalation continues.", at)  # fmt: skip
         changes["history"] = history
         became_red = level == "red" and rank(level) > rank(open_t["level"])
+        # A new red while the family has not acknowledged: ring them again (at most every 5 minutes).
+        last_call = store.one("SELECT created_at FROM calls WHERE mother_id = ? AND purpose = 'family_alert' "
+                              "ORDER BY created_at DESC LIMIT 1", mother["id"])  # fmt: skip
+        recall = (level == "red" and open_t["level"] == "red" and open_t["state"] in ("open", "notified")
+                  and (not last_call or at - parse_iso(last_call["created_at"]) > timedelta(minutes=5)))  # fmt: skip
+        became_red = became_red or recall
         if became_red:
             changes["reason_text"] = reason  # the dashboard leads with what made it red
         store.update("tickets", open_t["id"], **changes)

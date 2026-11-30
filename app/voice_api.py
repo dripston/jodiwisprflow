@@ -7,6 +7,7 @@ agent can speak or store in its variables. Tools answer quickly (Sarvam waits ~1
 from __future__ import annotations
 
 import hmac
+from datetime import date, timedelta
 import json
 import logging
 import re
@@ -23,7 +24,7 @@ from app.config import get_settings
 from app.extract import lexicon_extract
 from app.pipeline import describe, run_checkin, summary_text
 from app.seed import nearest_facility
-from app.store import Store, day_since, get_store, iso, new_id, normalise_phone
+from app.store import Store, day_since, get_store, iso, new_id, normalise_phone, now
 
 log = logging.getLogger("jodi.voice")
 _LIVE_SEEN: dict[str, str] = {}  # interaction id -> last answer already shown on the timeline
@@ -120,6 +121,54 @@ def focus_topics(day: int) -> str:
     return f"Mother: {', '.join(topics)}. Baby: {', '.join(baby)}."
 
 
+def spoken_phone(phone: str) -> str:
+    return " ".join(phone[-10:])
+
+
+def registered_details(store: Store, m: dict[str, Any]) -> str:
+    """Her record in plain words, as the onboarding read-back says it (same wording as the agent's prompt expects)."""
+    parts: list[str] = []
+    if d := m.get("delivery_date"):
+        dd = date.fromisoformat(d)
+        parts.append(f"delivery on {dd.day} {dd.strftime('%B')}")
+    parts.append({"c_section": "C-section", "assisted": "assisted delivery"}.get(m.get("delivery_type") or "", "normal delivery"))
+    if c := m.get("complications"):
+        parts.append("problems in pregnancy: " + ", ".join(x.replace("_", " ") for x in c))
+    if g := m.get("birth_weight_grams"):
+        parts.append(f"baby {g / 1000:g} kilograms at birth")
+    if w := m.get("gestation_weeks"):
+        parts.append(f"born at {w} weeks")
+    meds = [e["value"] for e in store.entries(m["id"]) if e["kind"] == "medicine"]
+    if meds:
+        parts.append("medicines: " + "; ".join(dict.fromkeys(meds)))
+    fam = next((f for f in m.get("family") or [] if f.get("decision_maker")), None) or next(iter(m.get("family") or []), None)
+    if fam:
+        parts.append(f"family contact {fam['name']}, {fam.get('relation', '')}, number {spoken_phone(fam['phone'])}")
+    return "; ".join(parts)
+
+
+def recent_symptoms(store: Store, m: dict[str, Any], days: int = 3) -> str:
+    """Danger signs she reported in the last few days, so Jodi asks: better, same or worse?"""
+    since = iso(now() - timedelta(days=days))
+    seen = [e["value"] for e in store.entries(m["id"])
+            if e["kind"] in ("symptom", "vital") and e["created_at"] >= since and not (e["value"] or "").startswith("No ")]  # fmt: skip
+    return "; ".join(dict.fromkeys(v.lower() for v in seen[-5:]))
+
+
+def last_summary_for(store: Store, m: dict[str, Any], purpose: str) -> str:
+    """Exactly the phrases the agent's playbooks look for: "Already registered…" and "Recently reported symptoms:"."""
+    if purpose == "onboarding" and not m.get("consent_at"):
+        return (f"Already registered from her discharge slip and her ASHA: {registered_details(store, m)}. Do NOT ask for these details "
+                "again; read them back once with onboarding_save for her confirmation and consent.")  # fmt: skip
+    parts = []
+    if symptoms := recent_symptoms(store, m):
+        parts.append(f"Recently reported symptoms: {symptoms}.")
+    last = store.one("SELECT value FROM entries WHERE mother_id = ? AND kind = 'call' ORDER BY seq DESC LIMIT 1", m["id"])
+    if last:
+        parts.append(f"Last call: {last['value']}")
+    return " ".join(parts)
+
+
 @router.post("/hooks/on-start", dependencies=[Depends(require_secret)])
 def on_start(body: OnStartIn) -> dict[str, str]:
     store = get_store()
@@ -140,7 +189,7 @@ def on_start(body: OnStartIn) -> dict[str, str]:
         out.update(call_purpose=purpose if role == "mother" or purpose == "family_alert" else "inbound",
                    language=m["language"], mother_name=m["name"], day_since_delivery=str(day),
                    delivery_type=str(m["delivery_type"] or ""), baby_age_days=str(day), focus_topics=focus_topics(day),
-                   last_summary=summary_text(store, m),
+                   last_summary=last_summary_for(store, m, purpose),
                    open_ticket=f"{t['level']}: {t['reason_text']}" if t else "none")  # fmt: skip
         from app.api import plan_days  # late import: api imports this module's neighbours
 
@@ -239,7 +288,9 @@ def _onboarding_save(body: TranscriptIn) -> dict[str, Any]:
     if m:  # already registered by her ASHA: read the record back, one yes = consent
         pid = new_id("p")
         store.insert("pending", {"id": pid, "mother_id": m["id"], "created_at": iso(), "payload": {"kind": "consent"}})
-        return {"pending_id": pid, "readback_text": f"Already registered. {summary_text(store, m)} Is this correct, and may I call you during these 42 days?"}
+        return {"pending_id": pid, "readback_text": (
+            f"I heard: {registered_details(store, m)}. Do you agree that Jodi keeps your and your baby's health record "
+            "and shares it only with your family and ASHA, and shall I save this?")}
     text = body.transcript
     dtype = "c_section" if re.search(r"c-?section|caesarean|cesarean|operation|ಆಪರೇಷನ್|ऑपरेशन", text, re.I) else "normal"
     weight = _WEIGHT.search(text)

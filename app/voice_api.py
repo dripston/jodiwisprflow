@@ -122,7 +122,7 @@ def on_start(body: OnStartIn) -> dict[str, str]:
     role, m, asha = identify(store, phone)
     out = {"caller_role": role, "call_purpose": "inbound", "language": "en", "mother_name": "", "day_since_delivery": "",
            "delivery_type": "", "baby_age_days": "", "focus_topics": "", "last_summary": "", "open_ticket": "none",
-           "asha_patient_list": ""}  # fmt: skip
+           "asha_patient_list": "", "next_call_day": ""}  # fmt: skip
     if m:
         day = day_since(m["delivery_date"])
         placed = pending_purpose(store, phone)
@@ -137,6 +137,9 @@ def on_start(body: OnStartIn) -> dict[str, str]:
                    delivery_type=str(m["delivery_type"] or ""), baby_age_days=str(day), focus_topics=focus_topics(day),
                    last_summary=summary_text(store, m),
                    open_ticket=f"{t['level']}: {t['reason_text']}" if t else "none")  # fmt: skip
+        from app.api import plan_days  # late import: api imports this module's neighbours
+
+        out["next_call_day"] = str(next((d for d in plan_days(m) if d > day), 42))
     elif asha:
         mine = asha_list(store, asha)
         out.update(call_purpose="asha", mother_name="", asha_patient_list=" ".join(

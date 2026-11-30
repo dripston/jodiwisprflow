@@ -275,18 +275,18 @@ def llm_extract(transcript: str, timeout: float = 7.0) -> Extraction:
     return out
 
 
-LLM_BUDGET_S = 6.5  # the voice agent gives a tool 10 s in total; the tunnel and rules need the rest
+LLM_BUDGET_S = 3.0  # live calls: answer fast (the agent allows 10 s including the network); the LLM finishes in the background
 _llm_pool = ThreadPoolExecutor(max_workers=4)
 
 
-def extract(transcript: str) -> Extraction:
+def extract(transcript: str, budget: float = LLM_BUDGET_S) -> Extraction:
     lexicon = lexicon_extract(transcript)
     if not get_settings().llm_ready:
         return lexicon
     try:
-        result = _llm_pool.submit(llm_extract, transcript, LLM_BUDGET_S).result(timeout=LLM_BUDGET_S)
+        result = _llm_pool.submit(llm_extract, transcript, budget).result(timeout=budget)
     except FutureTimeout:
-        log.warning("sarvam extraction over %.0fs, using lexicon", LLM_BUDGET_S)
+        log.warning("sarvam extraction over %.0fs, using lexicon", budget)
         return lexicon
     except Exception as exc:  # network, quota, schema: the offline path still answers
         log.warning("sarvam extraction failed, using lexicon: %s", type(exc).__name__)

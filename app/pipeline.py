@@ -55,10 +55,11 @@ def call_facts(store: Store, mother_id: str, interaction_id: str, fallback: list
 
 
 def run_checkin(store: Store, mother: dict[str, Any], transcript: str, *, source: str = "mother_reported",
-                source_phone: str = "", interaction_id: str = "", language: str | None = None) -> dict[str, Any]:  # fmt: skip
+                source_phone: str = "", interaction_id: str = "", language: str | None = None,
+                llm_budget: float | None = None) -> dict[str, Any]:  # fmt: skip
     interaction_id = interaction_id or new_id("sim")
     language = language or mother.get("language") or "en"
-    ex = extract(transcript)
+    ex = extract(transcript) if llm_budget is None else extract(transcript, llm_budget)
     saved = save_facts(store, mother, ex.facts, source, source_phone, interaction_id)
 
     prev = store.one(

@@ -11,6 +11,7 @@ from datetime import date, timedelta
 import json
 import logging
 import re
+import threading
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -283,6 +284,12 @@ def assess_risk(body: TranscriptIn) -> dict[str, Any]:
         store.db.execute("UPDATE calls SET transcript = ? WHERE interaction_id = ? AND status != 'done'",
                          (body.transcript[:20000], body.interaction_id))
         store.db.commit()
+    if r["engine"] == "lexicon" and get_settings().llm_ready:
+        # The LLM was too slow for a live answer: let it finish in the background. Anything extra it hears is
+        # saved to the same call, and can still raise the alert and ring the family.
+        threading.Thread(target=_late_llm_check, daemon=True, args=(m["id"], body.transcript),
+                         kwargs={"source": source, "source_phone": phone, "interaction_id": body.interaction_id,
+                                 "language": body.language}).start()  # fmt: skip
     say, level = r["say_verbatim"], r["level"]
     open_t = store.open_ticket(m["id"])
     if role == "family" and open_t and open_t["level"] == "red" and level != "red":
@@ -298,6 +305,17 @@ def assess_risk(body: TranscriptIn) -> dict[str, Any]:
     return {"level": level, "rule_ids": [x["rule_id"] for x in r["rules"]], "say_verbatim": say,
             "transfer_to": None, "clarify_question": None,
             "ticket_id": (r["ticket"] or open_t or {}).get("id")}  # fmt: skip
+
+
+def _late_llm_check(mother_id: str, transcript: str, **kw: Any) -> None:
+    try:
+        store = get_store()
+        m = store.mother(mother_id)
+        if m:
+            late = run_checkin(store, m, transcript, llm_budget=25.0, **kw)
+            log.info("late check %s: %s via %s -> %s", kw.get("interaction_id"), [f["code"] for f in late["facts"]], late["engine"], late["level"])
+    except Exception:
+        log.exception("late LLM check failed")
 
 
 def _read_summary(body: TranscriptIn) -> dict[str, Any]:

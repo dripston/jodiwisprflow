@@ -142,3 +142,11 @@ def test_register_existing_phone_updates_and_uses_slip(client):
     assert m["name"] == "Lakshmi R" and m["delivery_type"] == "c_section" and r.json()["baby"]["birth_weight_grams"] == 2600
     assert any(e["kind"] == "medicine" for e in client.get("/api/mothers/m_001/timeline").json())
     assert client.post("/api/onboarding/register", json=body).status_code == 200  # twice is fine too
+
+
+def test_family_alert_call_reads_the_script_and_never_transfers(client):
+    client.post("/api/mothers/m_001/checkin", json={"transcript": "She had fits", "language": "en"})
+    r = client.post("/tools/assess-risk", headers=AUTH, json={
+        "phone": "+919800000002", "interaction_id": "fa1", "transcript": "Agent: Am I speaking with Lakshmi's family? | User: yes", "language": "en"}).json()
+    assert r["level"] == "red" and "Lakshmi" in r["say_verbatim"] and "108" in r["say_verbatim"]
+    assert r["transfer_to"] is None

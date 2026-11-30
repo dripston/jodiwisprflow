@@ -283,12 +283,21 @@ def assess_risk(body: TranscriptIn) -> dict[str, Any]:
         store.db.execute("UPDATE calls SET transcript = ? WHERE interaction_id = ? AND status != 'done'",
                          (body.transcript[:20000], body.interaction_id))
         store.db.commit()
-    say = r["say_verbatim"]
+    say, level = r["say_verbatim"], r["level"]
+    open_t = store.open_ticket(m["id"])
+    if role == "family" and open_t and open_t["level"] == "red" and level != "red":
+        # Jodi is on the phone with the family about her open red alert: Jodi herself reads the fixed
+        # family-alert script (her name, where to take her, 108, say yes) in the family's language.
+        lang = body.language or m.get("language") or "en"
+        facility = nearest_facility(m.get("lat"), m.get("lng"), "emergency")["name"]
+        say, level = scripts.say("FAMILY-ALERT", lang, name=m["name"], facility=facility), "red"
     if r["dismissal_reply"]:
         say = f"{say} {r['dismissal_reply']}" if say else r["dismissal_reply"]
-    return {"level": r["level"], "rule_ids": [x["rule_id"] for x in r["rules"]], "say_verbatim": say,
-            "transfer_to": r["transfer_to"], "clarify_question": None,
-            "ticket_id": (r["ticket"] or {}).get("id")}  # fmt: skip
+    # No call transfer: the family is rung on a separate call where Jodi speaks to them herself
+    # (tickets.notify -> family_alert call), and the mother stays on the line with Jodi.
+    return {"level": level, "rule_ids": [x["rule_id"] for x in r["rules"]], "say_verbatim": say,
+            "transfer_to": None, "clarify_question": None,
+            "ticket_id": (r["ticket"] or open_t or {}).get("id")}  # fmt: skip
 
 
 def _read_summary(body: TranscriptIn) -> dict[str, Any]:

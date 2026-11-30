@@ -1,0 +1,25 @@
+# One command: docker compose up --build   ->   open http://localhost:8000
+# No keys are needed. Without them Jodi runs offline (lexicon extraction, calls shown as "key not set").
+services:
+  jodi:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      SARVAM_AGENTS_API_KEY: ${SARVAM_AGENTS_API_KEY:-}
+      SARVAM_ORG_ID: ${SARVAM_ORG_ID:-}
+      SARVAM_WORKSPACE_ID: ${SARVAM_WORKSPACE_ID:-}
+      SARVAM_AGENT_ID: ${SARVAM_AGENT_ID:-}
+      SARVAM_AGENT_VERSION: ${SARVAM_AGENT_VERSION:-1}
+      SARVAM_CONNECTION_ID: ${SARVAM_CONNECTION_ID:-}
+      SARVAM_FROM_NUMBER: ${SARVAM_FROM_NUMBER:-}
+      TOOL_SHARED_SECRET: ${TOOL_SHARED_SECRET:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      DATABASE_PATH: /srv/data/jodi.db
+    volumes:
+      - jodi-data:/srv/data
+    restart: unless-stopped
+
+volumes:
+  jodi-data:

@@ -17,26 +17,33 @@ The ASHA sees a priority list, not a spreadsheet.
 docker compose up --build
 ```
 
-Open **http://localhost:8000**. The app seeds three demo mothers and works fully offline:
+Open **http://localhost:8000**. One container builds the React dashboard and serves it with the API and the
+voice tools on port 8000. Three demo mothers are seeded, and everything works offline:
 
-- Fact extraction uses a built-in multilingual phrase lexicon (English, Hinglish, romanised Kannada,
-  Devanagari, Kannada script), with negation ("no fever"), numbers, BP and pad counts.
-- Phone calls are logged and shown as **"Voice key not set"** instead of being dialled.
-- Voice tools (`/hooks/*`, `/tools/*`) reply "TOOL_SHARED_SECRET is not set".
+- Fact extraction uses a built-in multilingual phrase matcher (English, Hinglish, romanised Kannada,
+  Devanagari, Kannada script) with negation ("no fever"), numbers, BP and pad counts.
+- Phone calls are not dialled: the dashboard shows **"Sarvam voice key not set: …"** naming the missing keys.
+- Discharge-slip reading says "SARVAM_API_KEY not set: type her details in", and the ASHA fills the form.
 
-Without Docker: `pip install -r requirements.txt && uvicorn app.main:app --port 8000`.
+Without Docker: `pip install -r requirements.txt`, `cd frontend && npm ci && npx vite build`, then
+`uvicorn app.main:app --port 8000`.
 
 ### Try this in the dashboard
 
-1. Pick **Lakshmi** (day 4, C-section, high BP in pregnancy). In **Talk to Jodi**, click the example
-   *"The pad got soaked in one hour and I feel dizzy"* (or press 🎙️ and say it) and **Check in**.
-   You get RED, the rule that fired, the fixed script read out loud, the nearest 24×7 facility, and an alert.
-2. Switch the speaker to *Family* and say *"It's normal, she's fine, nothing serious"*. The alert stays
-   red and is marked "dismissed by family". Escalation continues.
-3. Click **⏩ +61 min**. Unacknowledged alerts escalate: ASHA called directly, then ANM/PHC, then the district helpline.
-4. **Acknowledge → ASHA reached her**. Close stays locked until a follow-up check-in is not red.
-5. Look at **Her record**: every entry says who it came from (mother said / family said / ASHA measured /
-   discharge card) and is SHA-256 hash-chained, so a changed entry shows as tampered.
+| Page | What to do |
+|---|---|
+| `/` | Landing page |
+| `/app` | Overview: open alerts, today's calls, status by day |
+| `/onboard` | Upload a discharge slip: Sarvam Document AI reads delivery date, type, complications, weight, medicines; the ASHA adds her name and family; Jodi calls her |
+| `/live` | Live board for a demo: pick a mother, **Start check-in call**, or **Inject transcript** to run words through the same pipeline a call uses |
+| `/mothers/<id>` | Her record: mother and baby status side by side, timeline with who said what, vitals, calls, planned calls, hospitals, alerts |
+| `/alerts` | Alerts that cannot be closed until someone has reached her and a follow-up check is not red |
+| `/audit` | The hash-chained record log: a changed entry shows as tampered |
+| `/asha/a_001` | The ASHA's phone view: her mothers in priority order |
+
+Try **Inject transcript** on Lakshmi with *"The pad got soaked in one hour and I feel dizzy"*: red, the bleeding
+rule, the fixed Kannada script, an alert, and the family alert. Then inject *"It's normal, nothing serious"* as the
+family: the alert stays red and is marked as dismissed by family.
 
 ## With keys (optional)
 
@@ -44,7 +51,7 @@ Copy `.env.example` to `.env` and fill what you have. Everything is optional.
 
 | Variable | What it turns on |
 |---|---|
-| `SARVAM_API_KEY` | Fact extraction with **Sarvam-105B** (strict JSON schema). Lexicon is the fallback. |
+| `SARVAM_API_KEY` | Fact extraction with **Sarvam-105B** (4 s budget, merged with the phrase matcher so no sign is dropped), discharge-slip reading with **Sarvam Document AI**, and **Sarvam Translate** for short replies. |
 | `SARVAM_AGENTS_API_KEY`, `SARVAM_ORG_ID`, `SARVAM_WORKSPACE_ID`, `SARVAM_AGENT_ID`, `SARVAM_AGENT_VERSION`, `SARVAM_CONNECTION_ID`, `SARVAM_FROM_NUMBER` | Real outbound phone calls through Sarvam Voice Agents. |
 | `TOOL_SHARED_SECRET` | Bearer token the voice agent sends to `/hooks/*` and `/tools/*`. |
 | `PUBLIC_BASE_URL` | Public https URL of this app (e.g. a tunnel), used for the call-status webhook. |
@@ -76,6 +83,12 @@ The header chips show which of these are set.
 - **Unknown callers hear nothing** about any mother.
 
 ## Voice agent
+
+The voice side is a Sarvam Voice Agent (Kannada, Hindi, English). It calls `/hooks/on-start` before speaking
+(who is calling, her day, what to ask, recent symptoms), `/tools/assess-risk` after every answer, and
+`/hooks/on-end` after the call. Read-backs of her record are written in her language from fixed phrases;
+numbers, doses and medicine names are never machine-translated.
+
 
 `voice/system_prompt.md` and `voice/tools.json` configure the Sarvam voice agent: hooks for call start/end and
 tools for `assess_risk`, `read_summary`, `record_update` + `confirm_update` (read-back before saving),

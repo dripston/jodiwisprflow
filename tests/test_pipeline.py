@@ -37,7 +37,7 @@ def test_red_bleeding_opens_ticket_and_reads_fixed_script(store):
 def test_family_dismissal_does_not_lower_or_close(store):
     m = store.mother("m_001")
     run_checkin(store, m, "Baby is not drinking milk at all")
-    r = run_checkin(store, m, "It's normal, she's fine, nothing serious")
+    r = run_checkin(store, m, "It's normal, she's fine, nothing serious", language="en")
     assert r["ticket"]["state"] != "closed"
     assert r["ticket"]["dismissed_by_family"] == 1
     assert "must be checked" in r["reply"]
